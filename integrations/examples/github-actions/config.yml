@@ -1,0 +1,7 @@
+agent:
+  name: vm
+transports:
+  vsock:
+    enabled: true
+execution:
+  user: runner
