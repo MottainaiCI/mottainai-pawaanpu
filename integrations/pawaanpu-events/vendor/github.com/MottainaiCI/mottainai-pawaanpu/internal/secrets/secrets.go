@@ -88,7 +88,13 @@ type user struct {
 // the secrets are never written on disk.
 func NewManager(cfg config.SecretsConfig, runtimeDir string, ev *events.Manager) (*Manager, error) {
 	m := &Manager{cfg: cfg, events: ev, secrets: map[string]*secret{}, users: map[string]user{}}
-	for _, base := range []string{runtimeDir, os.Getenv("XDG_RUNTIME_DIR"), "/dev/shm", "/run"} {
+	bases := []string{runtimeDir, "/dev/shm", "/run"}
+	// Only its owner enters there. root could have that of another user (sudo -E),
+	// where the user of the executions can't read the files.
+	if os.Geteuid() != 0 {
+		bases = slices.Insert(bases, 1, os.Getenv("XDG_RUNTIME_DIR"))
+	}
+	for _, base := range bases {
 		if base == "" || !resources.IsTmpfs(base) {
 			continue
 		}
@@ -261,11 +267,13 @@ func (m *Manager) write(s *secret, execID, file string) (string, error) {
 	if !ok {
 		return "", errs.Precondition("the execution %s is finished", execID)
 	}
-	path := filepath.Join(m.dir, execID, file)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0400)
+	// The process could wait for the file: it appears only when it's complete.
+	path, tmp := filepath.Join(m.dir, execID, file), filepath.Join(m.dir, "."+execID)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0400)
 	if err != nil {
 		return "", err
 	}
+	defer os.Remove(tmp)
 	_, err = f.Write(s.value)
 	if err == nil && u.Switch {
 		err = f.Chown(int(u.UID), int(u.GID))
@@ -273,8 +281,10 @@ func (m *Manager) write(s *secret, execID, file string) (string, error) {
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
+	if err == nil {
+		err = os.Link(tmp, path) // Unlike a rename it never replaces a file.
+	}
 	if err != nil {
-		os.Remove(path)
 		return "", err
 	}
 	s.files[execID] = path
