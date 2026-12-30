@@ -218,6 +218,11 @@ func TestCancelTimeoutSignal(t *testing.T) {
 }
 
 func TestSecrets(t *testing.T) {
+	// As with sudo -E: the user of the executions can't enter there.
+	if dir, err := os.MkdirTemp("/dev/shm", "pawaanpu-xdg"); err == nil && os.Geteuid() == 0 {
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		t.Setenv("XDG_RUNTIME_DIR", dir)
+	}
 	r := Start(t, nil)
 	c, ctx := r.Client("alice"), Context(t)
 	ws := Workspace(t, c)

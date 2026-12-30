@@ -76,9 +76,12 @@ func systemRootfs(t *testing.T) string {
 	}
 	for _, p := range []string{"sh", "id", "cat", "chown", "chmod", "ls", "mkdir", "rm", "stat", "touch", "ln", "mknod", "readlink", "sleep", "mount", "unshare", "chroot"} {
 		// Not that of the PATH, that could be a script.
-		source := "/usr/bin/" + p
-		if _, err := os.Stat(source); err != nil {
-			source = "/bin/" + p
+		source := ""
+		for _, d := range []string{"/usr/bin/", "/bin/", "/usr/sbin/", "/sbin/"} {
+			if _, err := os.Stat(d + p); err == nil {
+				source = d + p
+				break
+			}
 		}
 		out, _ := exec.Command("ldd", source).Output()
 		for _, m := range libRegex.FindAllStringSubmatch(string(out), -1) {
