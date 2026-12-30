@@ -1,0 +1,13 @@
+/mottainai-pawaanpu
+/pawaanpuctl
+/pawaanpu-gateway
+/pawaanpu-mcp
+/pawaanpu-relay
+/pawaanpu-hostd
+/pawaanpu-tunnel
+/pawaanpu-events
+/.tools/
+/dist/
+/coverage.txt
+*.swp
+*.swo
