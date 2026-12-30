@@ -29,12 +29,13 @@ jobs:
       - name: Lint
         run: make lint
 
-      # The change of user requires root.
+      # The change of user requires root. Also the next steps use it: the cache of
+      # Go contains files of root.
       - name: Tests
         run: sudo -E env "PATH=$PATH" make test
 
       - name: Tests of the integrations
-        run: make test-integrations
+        run: sudo -E env "PATH=$PATH" make test-integrations
 
       - name: Install GoReleaser
         uses: goreleaser/goreleaser-action@v7
