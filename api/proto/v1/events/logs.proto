@@ -1,0 +1,77 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.events;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/events;eventspb";
+
+import "google/protobuf/timestamp.proto";
+
+service LogService {
+  rpc StreamExecutionLogs(StreamExecutionLogsRequest) returns (stream LogMessage);
+  // GetExecutionLogs returns a bounded page of the logs.
+  rpc GetExecutionLogs(GetExecutionLogsRequest) returns (GetExecutionLogsResponse);
+  // StreamRuntimeLogs is available only for the administrators.
+  rpc StreamRuntimeLogs(StreamRuntimeLogsRequest) returns (stream RuntimeLogMessage);
+}
+
+enum LogStream {
+  LOG_STREAM_UNSPECIFIED = 0;
+  LOG_STREAM_STDOUT = 1;
+  LOG_STREAM_STDERR = 2;
+  LOG_STREAM_TERMINAL = 3; // stdout and stderr of a PTY.
+}
+
+message LogChunk {
+  LogStream stream = 1;
+  bytes data = 2;
+  google.protobuf.Timestamp timestamp = 3;
+  uint64 offset = 4;
+}
+
+// LogGap reports logs that are no longer available.
+message LogGap {
+  uint64 from_offset = 1;
+  uint64 to_offset = 2;
+}
+
+message LogEnd {
+  int32 exit_code = 1;
+  uint64 dropped_bytes = 2; // Not stored because of the limits.
+}
+
+message LogMessage {
+  oneof message {
+    LogChunk chunk = 1;
+    LogGap gap = 2;
+    LogEnd end = 3;
+  }
+  uint64 next_offset = 4; // Offset to use to continue after this message.
+}
+
+message StreamExecutionLogsRequest {
+  string execution_id = 1;
+  uint64 offset = 2; // next_offset of a previous message or 0.
+  bool follow = 3;
+  repeated LogStream streams = 4;
+  bool tail = 5; // Start from the current end.
+}
+
+message GetExecutionLogsRequest {
+  string execution_id = 1;
+  uint64 offset = 2;
+  uint32 max_bytes = 3;
+}
+message GetExecutionLogsResponse {
+  repeated LogMessage messages = 1;
+  uint64 next_offset = 2;
+  bool eof = 3; // Execution finished and logs completed.
+}
+
+message StreamRuntimeLogsRequest { bool follow = 1; }
+message RuntimeLogMessage {
+  string line = 1;
+  uint64 dropped = 2; // Lines lost before this one.
+}

@@ -1,0 +1,99 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.control;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control;controlpb";
+
+import "google/protobuf/timestamp.proto";
+import "v1/common/identity.proto";
+
+service WorkspaceService {
+  rpc CreateWorkspace(CreateWorkspaceRequest) returns (CreateWorkspaceResponse);
+  rpc GetWorkspace(GetWorkspaceRequest) returns (GetWorkspaceResponse);
+  rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse);
+  rpc UpdateWorkspace(UpdateWorkspaceRequest) returns (UpdateWorkspaceResponse);
+  rpc DestroyWorkspace(DestroyWorkspaceRequest) returns (DestroyWorkspaceResponse);
+  rpc GetWorkspaceUsage(GetWorkspaceUsageRequest) returns (GetWorkspaceUsageResponse);
+}
+
+// SessionPolicy defines what happens to the executions when the session is
+// closed, revoked or expired.
+enum SessionPolicy {
+  SESSION_POLICY_UNSPECIFIED = 0; // Default of the runtime.
+  SESSION_POLICY_TERMINATE = 1;
+  SESSION_POLICY_KEEP = 2;
+}
+
+message Workspace {
+  string id = 1;
+  string name = 2;
+  string owner = 3;
+  map<string, string> labels = 4;
+  uint64 quota_bytes = 5; // Checked on uploads. 0: unlimited.
+  SessionPolicy session_policy = 6;
+  google.protobuf.Timestamp created_at = 7;
+  Isolation isolation = 8; // Not defined without isolation.
+}
+
+// Isolation of the commands of a workspace. It's selected by the configuration
+// of the runtime when the workspace is created and never modified.
+message Isolation {
+  string profile = 1;
+  string mode = 2;    // workspace, or none if only the limits are applied.
+  string network = 3; // none, proxy, host or netns:<name>.
+  string arch = 4;    // With a rootfs, as GOARCH (amd64, arm64...).
+  bool root = 5;      // The commands are executed by the root of the rootfs.
+}
+
+message CreateWorkspaceRequest {
+  string name = 1;
+  map<string, string> labels = 2;
+  uint64 quota_bytes = 3;
+  SessionPolicy session_policy = 4;
+  // One of the isolation profiles permitted by the runtime to the client.
+  // Default: that assigned to the client.
+  string isolation = 5;
+}
+message CreateWorkspaceResponse { Workspace workspace = 1; }
+
+message GetWorkspaceRequest { string workspace_id = 1; }
+message GetWorkspaceResponse { Workspace workspace = 1; }
+
+message ListWorkspacesRequest {
+  mottainai.pawaanpu.v1.common.PageRequest page = 1;
+}
+message ListWorkspacesResponse {
+  repeated Workspace workspaces = 1;
+  mottainai.pawaanpu.v1.common.PageResponse page = 2;
+}
+
+// The fields not defined are not modified.
+message UpdateWorkspaceRequest {
+  string workspace_id = 1;
+  optional string name = 2;
+  optional uint64 quota_bytes = 3;
+  SessionPolicy session_policy = 4;
+  map<string, string> set_labels = 5;
+  repeated string remove_labels = 6;
+}
+message UpdateWorkspaceResponse { Workspace workspace = 1; }
+
+message DestroyWorkspaceRequest {
+  string workspace_id = 1;
+  bool force = 2; // Cancel the executions and the transfers in progress.
+}
+message DestroyWorkspaceResponse {}
+
+message GetWorkspaceUsageRequest { string workspace_id = 1; }
+message GetWorkspaceUsageResponse {
+  uint64 bytes = 1;
+  uint64 files = 2;
+  uint64 quota_bytes = 3;
+  // Of the commands, with the cgroups v2.
+  uint64 memory_bytes = 4;
+  uint64 cpu_usec = 5;
+  uint64 processes = 6;
+}

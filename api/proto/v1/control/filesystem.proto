@@ -1,0 +1,124 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.control;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control;controlpb";
+
+import "google/protobuf/timestamp.proto";
+import "v1/common/identity.proto";
+
+// The paths are relative to the workspace. The symlinks that go outside of
+// the workspace are never followed.
+service FilesystemControlService {
+  rpc Stat(StatRequest) returns (StatResponse);
+  rpc ListDirectory(ListDirectoryRequest) returns (ListDirectoryResponse);
+  rpc CreateDirectory(CreateDirectoryRequest) returns (CreateDirectoryResponse);
+  rpc Remove(RemoveRequest) returns (RemoveResponse);
+  rpc Rename(RenameRequest) returns (RenameResponse);
+  rpc Chmod(ChmodRequest) returns (ChmodResponse);
+  rpc Chown(ChownRequest) returns (ChownResponse);
+  rpc Checksum(ChecksumRequest) returns (ChecksumResponse);
+  rpc ReadLink(ReadLinkRequest) returns (ReadLinkResponse);
+  rpc Search(SearchRequest) returns (SearchResponse);
+}
+
+enum FileType {
+  FILE_TYPE_UNSPECIFIED = 0;
+  FILE_TYPE_REGULAR = 1;
+  FILE_TYPE_DIRECTORY = 2;
+  FILE_TYPE_SYMLINK = 3;
+  FILE_TYPE_OTHER = 4;
+}
+
+message FileInfo {
+  string path = 1;
+  FileType type = 2;
+  uint64 size = 3;
+  uint32 mode = 4; // Permission bits.
+  uint32 uid = 5;
+  uint32 gid = 6;
+  google.protobuf.Timestamp modified_at = 7;
+}
+
+message StatRequest {
+  string workspace_id = 1;
+  string path = 2;
+}
+message StatResponse { FileInfo info = 1; }
+
+message ListDirectoryRequest {
+  string workspace_id = 1;
+  string path = 2;
+  mottainai.pawaanpu.v1.common.PageRequest page = 3;
+}
+message ListDirectoryResponse {
+  repeated FileInfo entries = 1;
+  mottainai.pawaanpu.v1.common.PageResponse page = 2;
+}
+
+message CreateDirectoryRequest {
+  string workspace_id = 1;
+  string path = 2;
+  uint32 mode = 3; // 0: 0755
+  bool parents = 4;
+}
+message CreateDirectoryResponse {}
+
+message RemoveRequest {
+  string workspace_id = 1;
+  string path = 2;
+  bool recursive = 3;
+}
+message RemoveResponse {}
+
+message RenameRequest {
+  string workspace_id = 1;
+  string source = 2;
+  string destination = 3;
+}
+message RenameResponse {}
+
+message ChmodRequest {
+  string workspace_id = 1;
+  string path = 2;
+  uint32 mode = 3;
+}
+message ChmodResponse {}
+
+message ChownRequest {
+  string workspace_id = 1;
+  string path = 2;
+  uint32 uid = 3;
+  uint32 gid = 4;
+}
+message ChownResponse {}
+
+message ChecksumRequest {
+  string workspace_id = 1;
+  string path = 2;
+}
+message ChecksumResponse {
+  string sha256 = 1;
+  uint64 size = 2;
+}
+
+message ReadLinkRequest {
+  string workspace_id = 1;
+  string path = 2;
+}
+message ReadLinkResponse { string target = 1; }
+
+message SearchRequest {
+  string workspace_id = 1;
+  string path = 2;
+  string pattern = 3; // Glob on the base name.
+  FileType type = 4;
+  mottainai.pawaanpu.v1.common.PageRequest page = 5;
+}
+message SearchResponse {
+  repeated FileInfo entries = 1;
+  mottainai.pawaanpu.v1.common.PageResponse page = 2;
+}

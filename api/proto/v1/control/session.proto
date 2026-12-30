@@ -1,0 +1,84 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.control;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control;controlpb";
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "v1/common/capabilities.proto";
+import "v1/common/identity.proto";
+
+service SessionService {
+  // OpenSession requires only an authenticated client.
+  rpc OpenSession(OpenSessionRequest) returns (OpenSessionResponse);
+  rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
+  // RenewSession extends the session and returns new plane tokens. It's
+  // authorized by the renew token: the plane tokens could be expired.
+  rpc RenewSession(RenewSessionRequest) returns (RenewSessionResponse);
+  rpc CloseSession(CloseSessionRequest) returns (CloseSessionResponse);
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+}
+
+message Session {
+  string id = 1;
+  mottainai.pawaanpu.v1.common.Identity identity = 2;
+  google.protobuf.Timestamp created_at = 3;
+  google.protobuf.Timestamp expires_at = 4;
+  string client_name = 5;
+}
+
+message PlaneToken {
+  mottainai.pawaanpu.v1.common.Plane plane = 1;
+  string token = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+message PlaneEndpoint {
+  mottainai.pawaanpu.v1.common.Plane plane = 1;
+  string transport = 2;
+  string address = 3;
+}
+
+message OpenSessionRequest {
+  string client_name = 1;
+  string protocol_version = 2;
+  google.protobuf.Duration ttl = 3; // Default and maximum of the runtime.
+}
+message OpenSessionResponse {
+  Session session = 1;
+  string runtime_instance_id = 2;
+  string protocol_version = 3;
+  mottainai.pawaanpu.v1.common.Capabilities capabilities = 4;
+  repeated PlaneEndpoint endpoints = 5;
+  repeated PlaneToken tokens = 6;
+  string renew_token = 7;
+}
+
+message GetSessionRequest {}
+message GetSessionResponse { Session session = 1; }
+
+message RenewSessionRequest {
+  string session_id = 1;
+  string renew_token = 2;
+}
+message RenewSessionResponse {
+  Session session = 1;
+  repeated PlaneToken tokens = 2;
+}
+
+message CloseSessionRequest {
+  string session_id = 1; // Empty: current session. Others: administrators only.
+}
+message CloseSessionResponse {}
+
+message ListSessionsRequest {
+  mottainai.pawaanpu.v1.common.PageRequest page = 1;
+}
+message ListSessionsResponse {
+  repeated Session sessions = 1;
+  mottainai.pawaanpu.v1.common.PageResponse page = 2;
+}

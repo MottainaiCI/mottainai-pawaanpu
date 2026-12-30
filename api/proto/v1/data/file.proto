@@ -1,0 +1,15 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.data;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/data;datapb";
+
+import "v1/data/archive.proto";
+
+service FileTransferService {
+  rpc UploadFile(stream UploadChunk) returns (UploadResult);
+  rpc FetchFile(FetchRequest) returns (stream FetchChunk);
+}

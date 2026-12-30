@@ -1,0 +1,117 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.control;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control;controlpb";
+
+import "google/protobuf/timestamp.proto";
+import "v1/common/capabilities.proto";
+import "v1/common/identity.proto";
+
+service TransferControlService {
+  rpc PrepareUpload(PrepareUploadRequest) returns (PrepareTransferResponse);
+  rpc PrepareFetch(PrepareFetchRequest) returns (PrepareTransferResponse);
+  rpc GetTransferStatus(GetTransferStatusRequest) returns (GetTransferStatusResponse);
+  rpc ListTransfers(ListTransfersRequest) returns (ListTransfersResponse);
+  rpc CancelTransfer(CancelTransferRequest) returns (CancelTransferResponse);
+}
+
+enum TransferState {
+  TRANSFER_STATE_UNSPECIFIED = 0;
+  TRANSFER_STATE_PREPARED = 1;
+  TRANSFER_STATE_CONNECTING = 2;
+  TRANSFER_STATE_TRANSFERRING = 3;
+  TRANSFER_STATE_VERIFYING = 4;
+  TRANSFER_STATE_COMMITTING = 5;
+  TRANSFER_STATE_COMPLETED = 6;
+  TRANSFER_STATE_FAILED = 7;
+  TRANSFER_STATE_CANCELLED = 8;
+  TRANSFER_STATE_EXPIRED = 9;
+}
+
+enum TransferDirection {
+  TRANSFER_DIRECTION_UNSPECIFIED = 0;
+  TRANSFER_DIRECTION_UPLOAD = 1;
+  TRANSFER_DIRECTION_FETCH = 2;
+}
+
+enum TransferKind {
+  TRANSFER_KIND_UNSPECIFIED = 0;
+  TRANSFER_KIND_ARCHIVE = 1;
+  TRANSFER_KIND_FILE = 2;
+  TRANSFER_KIND_ROOTFS = 3; // See IsolationService.
+}
+
+enum DestinationPolicy {
+  DESTINATION_POLICY_UNSPECIFIED = 0; // MERGE for archives, REPLACE for files.
+  DESTINATION_POLICY_FAIL_IF_EXISTS = 1;
+  DESTINATION_POLICY_REPLACE = 2;
+  // MERGE adds the files to an existing directory. It's not atomic: every
+  // file is replaced atomically but not the whole tree.
+  DESTINATION_POLICY_MERGE = 3;
+}
+
+message PrepareUploadRequest {
+  string workspace_id = 1;
+  string destination = 2;
+  TransferKind kind = 3;
+  mottainai.pawaanpu.v1.common.Compression compression = 4;
+  DestinationPolicy policy = 5;
+  uint64 expected_size = 6;   // Size of the content (not compressed), 0 if unknown.
+  string expected_sha256 = 7; // Of the bytes of the stream, optional.
+  uint32 file_mode = 8;       // Only for TRANSFER_KIND_FILE, 0: 0644
+}
+
+message PrepareFetchRequest {
+  string workspace_id = 1;
+  string source = 2;
+  TransferKind kind = 3;
+  mottainai.pawaanpu.v1.common.Compression compression = 4;
+}
+
+message PrepareTransferResponse {
+  Transfer transfer = 1;
+  string transfer_token = 2; // Single use.
+  uint32 chunk_size = 3;
+}
+
+message Transfer {
+  string id = 1;
+  string session_id = 2;
+  string workspace_id = 3;
+  string owner = 4;
+  TransferDirection direction = 5;
+  TransferKind kind = 6;
+  string path = 7;
+  mottainai.pawaanpu.v1.common.Compression compression = 8;
+  TransferState state = 9;
+  string error = 10;
+  uint64 expected_size = 11;
+  uint64 wire_bytes = 12;    // Bytes of the stream.
+  uint64 content_bytes = 13; // Bytes of the files.
+  uint64 entries = 14;
+  string sha256 = 15;        // Of the bytes of the stream.
+  bool atomic = 16;          // The destination was published atomically.
+  google.protobuf.Timestamp created_at = 17;
+  google.protobuf.Timestamp expires_at = 18; // Of the authorization.
+  google.protobuf.Timestamp finished_at = 19;
+}
+
+message GetTransferStatusRequest { string transfer_id = 1; }
+message GetTransferStatusResponse { Transfer transfer = 1; }
+
+message ListTransfersRequest {
+  string workspace_id = 1;
+  bool active_only = 2;
+  mottainai.pawaanpu.v1.common.PageRequest page = 3;
+}
+message ListTransfersResponse {
+  repeated Transfer transfers = 1;
+  mottainai.pawaanpu.v1.common.PageResponse page = 2;
+}
+
+message CancelTransferRequest { string transfer_id = 1; }
+message CancelTransferResponse { Transfer transfer = 1; }

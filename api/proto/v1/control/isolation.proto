@@ -1,0 +1,192 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.control;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control;controlpb";
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "v1/common/capabilities.proto";
+import "v1/control/transfer.proto";
+
+// IsolationService manages the isolation profiles. The workspaces keep the
+// definition of their creation: the changes are only for the new ones.
+service IsolationService {
+  rpc ListProfiles(ListProfilesRequest) returns (ListProfilesResponse);
+  rpc GetProfile(GetProfileRequest) returns (GetProfileResponse);
+  rpc CreateProfile(CreateProfileRequest) returns (CreateProfileResponse);
+  rpc UpdateProfile(UpdateProfileRequest) returns (UpdateProfileResponse);
+  // PrepareRootfs authorizes the upload of a rootfs with the service
+  // RootfsTransferService: the profile is created or updated at its end.
+  rpc PrepareRootfs(PrepareRootfsRequest) returns (PrepareTransferResponse);
+  // RollbackRootfs uses again a rootfs uploaded before, for the new workspaces.
+  rpc RollbackRootfs(RollbackRootfsRequest) returns (RollbackRootfsResponse);
+  rpc RemoveProfile(RemoveProfileRequest) returns (RemoveProfileResponse);
+  rpc DrainProfile(DrainProfileRequest) returns (DrainProfileResponse);
+  rpc UndrainProfile(UndrainProfileRequest) returns (UndrainProfileResponse);
+  // ReloadProfiles reads again the files modified by the administrator.
+  rpc ReloadProfiles(ReloadProfilesRequest) returns (ReloadProfilesResponse);
+}
+
+enum ProfileState {
+  PROFILE_STATE_UNSPECIFIED = 0;
+  PROFILE_STATE_AVAILABLE = 1;
+  PROFILE_STATE_DRAIN = 2;    // It doesn't accept new workspaces.
+  PROFILE_STATE_REMOVING = 3; // Removed at the end of its workspaces.
+}
+
+message Profile {
+  string name = 1;
+  ProfileState state = 2;
+  string mode = 3;
+  string network = 4;
+  bool root = 5;
+  string arch = 6;       // Only if it's defined on the profile.
+  bool has_rootfs = 7;
+
+  // The other fields are only for the clients that manage the profiles.
+
+  bool configured = 8;   // Defined on config.yml: it can't be removed.
+  string file = 9;       // Empty if it's only on config.yml.
+  repeated string proxy_allow = 10;
+  repeated string proxy_allow_private = 11;
+  repeated string read_only = 12;
+  repeated string writable = 13;
+  uint64 memory = 14;
+  uint32 cpu_millis = 15;
+  uint32 pids = 16;
+  string rootfs = 17;
+  RootfsInfo rootfs_info = 18; // Only of a rootfs uploaded.
+  google.protobuf.Timestamp changed_at = 19;
+  // Workspaces of this profile, and those created before its last change.
+  uint32 workspaces = 20;
+  uint32 previous_workspaces = 21;
+  uint32 busy_workspaces = 22; // With executions or transfers in progress.
+  map<string, uint32> owners = 23;
+  ProfileCleaning cleaning = 24;
+  bool assigned = 25;    // Default profile of some clients.
+  bool allowed = 26;     // Some clients can use it, from isolation_allowed.
+  // The rootfs uploaded that are available: that in use, then the others from
+  // the last one used.
+  repeated RootfsRevision revisions = 27;
+  uint32 revisions_max = 28;     // Revisions maintained, in addition to that in use.
+  uint32 revisions_default = 29; // The value of the configuration.
+  bool revisions_custom = 30;    // The number is defined for this profile.
+}
+
+message RootfsRevision {
+  uint32 number = 1;
+  bool current = 2;
+  RootfsInfo info = 3;
+  uint32 workspaces = 4;
+}
+
+// RevisionsLimit is the number of the previous rootfs maintained.
+message RevisionsLimit {
+  optional uint32 max = 1; // Not defined: the value of the configuration.
+}
+
+message RootfsInfo {
+  string sha256 = 1; // Of the archive, compressed.
+  uint64 bytes = 2;
+  uint64 files = 3;
+  string arch = 4;
+  string author = 5;
+  google.protobuf.Timestamp uploaded_at = 6;
+}
+
+// ProfileCleaning removes the workspaces of a profile.
+message ProfileCleaning {
+  google.protobuf.Duration idle = 1;
+  google.protobuf.Timestamp deadline = 2;
+  string author = 3;
+  bool previous_only = 4; // Those created before the last change.
+}
+
+message ListProfilesRequest {}
+message ListProfilesResponse { repeated Profile profiles = 1; }
+
+message GetProfileRequest { string name = 1; }
+message GetProfileResponse { Profile profile = 1; }
+
+message HostList { repeated string hosts = 1; }
+
+// ProfileChange contains the options that can be modified by a client. Those
+// that open the machine are only on the files. The fields not defined aren't
+// modified.
+message ProfileChange {
+  optional string network = 1; // none or proxy.
+  HostList proxy_allow = 2;    // It replaces the list.
+  optional bool root = 3;
+  optional string arch = 4;    // Empty: detected.
+  optional uint64 memory = 5;  // 0: unlimited, as the others.
+  optional uint32 cpu_millis = 6;
+  optional uint32 pids = 7;
+}
+
+// CleanOptions removes the workspaces with their files.
+message CleanOptions {
+  // Time without operations, executions and transfers before the removal of a
+  // workspace. Default 10 minutes.
+  google.protobuf.Duration idle = 1;
+  // Then they are removed anyway. Default 1 hour, max 7 days.
+  google.protobuf.Duration max_wait = 2;
+}
+
+message CreateProfileRequest {
+  string name = 1;
+  string from = 2; // Profile to copy, optional, without access to the machine.
+  ProfileChange change = 3;
+}
+message CreateProfileResponse { Profile profile = 1; }
+
+message UpdateProfileRequest {
+  string name = 1;
+  ProfileChange change = 2;
+  CleanOptions clean = 3; // Of the workspaces created before the change.
+  RevisionsLimit revisions = 4; // Not defined: not modified.
+}
+message UpdateProfileResponse { Profile profile = 1; }
+
+message RollbackRootfsRequest {
+  string name = 1;
+  uint32 revision = 2;    // 0: that with the number before the one in use.
+  CleanOptions clean = 3; // Of the workspaces created before the rollback.
+}
+message RollbackRootfsResponse { Profile profile = 1; }
+
+message PrepareRootfsRequest {
+  oneof operation {
+    CreateProfileRequest create = 1;
+    UpdateProfileRequest update = 2;
+  }
+  mottainai.pawaanpu.v1.common.Compression compression = 3;
+  string expected_sha256 = 4; // Of the bytes of the stream, optional.
+}
+
+message RemoveProfileRequest {
+  string name = 1;
+  CleanOptions clean = 2; // Without it the profile can't have workspaces.
+}
+message RemoveProfileResponse { bool removed = 1; } // false: at the end of the cleaning.
+
+message DrainProfileRequest {
+  string name = 1;
+  CleanOptions clean = 2; // Without it the workspaces are never removed.
+}
+message DrainProfileResponse { Profile profile = 1; }
+
+message UndrainProfileRequest { string name = 1; }
+message UndrainProfileResponse { Profile profile = 1; }
+
+message ReloadProfilesRequest {}
+message ReloadProfilesResponse {
+  repeated string created = 1;
+  repeated string updated = 2;
+  repeated string removed = 3;
+  // The profiles of these files aren't changed.
+  repeated string errors = 4;
+}

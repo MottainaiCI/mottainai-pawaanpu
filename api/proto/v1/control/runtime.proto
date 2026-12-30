@@ -1,0 +1,94 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.control;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control;controlpb";
+
+import "google/protobuf/timestamp.proto";
+import "v1/common/capabilities.proto";
+
+service RuntimeService {
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);
+  rpc GetVersion(GetVersionRequest) returns (GetVersionResponse);
+  rpc GetCapabilities(GetCapabilitiesRequest) returns (GetCapabilitiesResponse);
+  rpc GetSystemInfo(GetSystemInfoRequest) returns (GetSystemInfoResponse);
+  rpc GetMetrics(GetMetricsRequest) returns (GetMetricsResponse);
+  // Health doesn't require a session, only an authenticated client.
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message GetInfoRequest {}
+message GetInfoResponse {
+  string name = 1;
+  string instance_id = 2;
+  string version = 3;
+  google.protobuf.Timestamp started_at = 4;
+}
+
+message GetVersionRequest {}
+message GetVersionResponse {
+  string version = 1;
+  string build_commit = 2;
+  string build_time = 3;
+  string go_version = 4;
+  string protocol_version = 5;
+}
+
+message GetCapabilitiesRequest {}
+message GetCapabilitiesResponse {
+  mottainai.pawaanpu.v1.common.Capabilities capabilities = 1;
+}
+
+message GetSystemInfoRequest {}
+message GetSystemInfoResponse {
+  string hostname = 1;
+  string os = 2;
+  string arch = 3;
+  string kernel = 4;
+  uint32 cpus = 5;
+  uint64 memory_total = 6;
+  uint64 memory_available = 7;
+  uint64 disk_total = 8;
+  uint64 disk_available = 9;
+}
+
+message GetMetricsRequest {}
+message GetMetricsResponse {
+  uint32 sessions = 1;
+  uint32 workspaces = 2;
+  uint32 running_executions = 3;
+  uint32 active_transfers = 4;
+  uint32 subscribers = 5;
+  uint32 terminals = 6;
+  uint64 staging_bytes = 7;
+  uint64 log_bytes = 8;
+  uint64 events_published = 9;
+  uint64 data_received_bytes = 10;
+  uint64 data_sent_bytes = 11;
+  uint64 memory_heap = 12;
+  uint32 goroutines = 13;
+}
+
+message HealthRequest {}
+message HealthResponse {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_SERVING = 1;
+    STATUS_DEGRADED = 2; // At least one listener is not available.
+    STATUS_STOPPING = 3;
+  }
+  Status status = 1;
+  repeated ListenerHealth listeners = 2;
+}
+
+message ListenerHealth {
+  string plane = 1;
+  string transport = 2;
+  string address = 3;
+  bool serving = 4;
+  string error = 5;
+  string name = 6; // Name of the listener, that of the transport for the default ones.
+}

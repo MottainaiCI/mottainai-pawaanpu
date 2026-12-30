@@ -1,0 +1,135 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.control;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control;controlpb";
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "v1/common/identity.proto";
+import "v1/control/workspace.proto";
+
+service ExecutionService {
+  rpc Start(StartRequest) returns (StartResponse);
+  rpc Status(StatusRequest) returns (StatusResponse);
+  rpc List(ListExecutionsRequest) returns (ListExecutionsResponse);
+  // Wait returns at the end of the execution or, with done = false, when
+  // the timeout is elapsed.
+  rpc Wait(WaitRequest) returns (WaitResponse);
+  rpc Cancel(CancelRequest) returns (CancelResponse);
+  rpc Signal(SignalRequest) returns (SignalResponse);
+  rpc GetExecutionMetadata(GetExecutionMetadataRequest) returns (GetExecutionMetadataResponse);
+}
+
+enum ExecutionState {
+  EXECUTION_STATE_UNSPECIFIED = 0;
+  EXECUTION_STATE_RUNNING = 1;
+  EXECUTION_STATE_EXITED = 2;
+  EXECUTION_STATE_CANCELLED = 3;
+  EXECUTION_STATE_TIMED_OUT = 4;
+  EXECUTION_STATE_FAILED = 5; // Stopped by a policy of the runtime.
+}
+
+enum LogLimitPolicy {
+  LOG_LIMIT_POLICY_UNSPECIFIED = 0; // Default of the runtime.
+  LOG_LIMIT_POLICY_DROP_OLDEST = 1;
+  LOG_LIMIT_POLICY_DROP_NEWEST = 2;
+  LOG_LIMIT_POLICY_TERMINATE = 3;
+}
+
+message TerminalSize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+message SecretRef {
+  string secret_id = 1;
+  oneof target {
+    string env = 2;  // Name of the environment variable.
+    string file = 3; // Name of the file under $PAWAANPU_SECRETS_DIR.
+  }
+}
+
+message StartRequest {
+  string workspace_id = 1;
+  repeated string command = 2;
+  map<string, string> env = 3;
+  string working_dir = 4; // Relative to the workspace.
+  bool stdin = 5;         // Keep the stdin open for AttachProcess.
+  bool tty = 6;
+  TerminalSize terminal_size = 7;
+  google.protobuf.Duration timeout = 8;
+  repeated SecretRef secrets = 9;
+  SessionPolicy session_policy = 10; // Default of the workspace.
+  LogLimitPolicy log_limit_policy = 11;
+  string name = 12;
+  uint64 memory_limit = 13;     // Bytes. It requires the cgroups.
+  uint32 cpu_limit_millis = 14; // 1000 = one CPU. It requires the cgroups.
+  uint32 pids_limit = 15;       // It requires the cgroups.
+}
+message StartResponse { Execution execution = 1; }
+
+message Execution {
+  string id = 1;
+  string workspace_id = 2;
+  string session_id = 3;
+  string name = 4;
+  ExecutionState state = 5;
+  int32 exit_code = 6; // 128 + signal if the process is killed.
+  string message = 7;
+  google.protobuf.Timestamp started_at = 8;
+  google.protobuf.Timestamp finished_at = 9;
+  uint32 pid = 10;
+  bool tty = 11;
+}
+
+message StatusRequest { string execution_id = 1; }
+message StatusResponse { Execution execution = 1; }
+
+message ListExecutionsRequest {
+  string workspace_id = 1;
+  bool running_only = 2;
+  mottainai.pawaanpu.v1.common.PageRequest page = 3;
+}
+message ListExecutionsResponse {
+  repeated Execution executions = 1;
+  mottainai.pawaanpu.v1.common.PageResponse page = 2;
+}
+
+message WaitRequest {
+  string execution_id = 1;
+  google.protobuf.Duration timeout = 2;
+}
+message WaitResponse {
+  Execution execution = 1;
+  bool done = 2;
+}
+
+message CancelRequest {
+  string execution_id = 1;
+  google.protobuf.Duration grace_period = 2; // Time between SIGTERM and SIGKILL.
+}
+message CancelResponse { Execution execution = 1; }
+
+message SignalRequest {
+  string execution_id = 1;
+  int32 signal = 2;
+}
+message SignalResponse {}
+
+message GetExecutionMetadataRequest { string execution_id = 1; }
+message GetExecutionMetadataResponse {
+  Execution execution = 1;
+  repeated string command = 2;
+  repeated string env_names = 3; // The values could be sensitive.
+  string working_dir = 4;
+  uint32 uid = 5;
+  uint32 gid = 6;
+  SessionPolicy session_policy = 7;
+  LogLimitPolicy log_limit_policy = 8;
+  repeated string secret_ids = 9;
+  uint64 log_size = 10;
+}

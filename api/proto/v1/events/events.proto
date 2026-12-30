@@ -1,0 +1,99 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.events;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/events;eventspb";
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+// The delivery is best effort: an event could be received again after a
+// reconnection and the events dropped are reported with a Gap.
+service EventService {
+  rpc SubscribeEvents(SubscribeEventsRequest) returns (stream EventMessage);
+  // ReplayEvents returns the events available and ends.
+  rpc ReplayEvents(SubscribeEventsRequest) returns (stream EventMessage);
+  rpc WatchExecution(WatchRequest) returns (stream EventMessage);
+  rpc WatchWorkspace(WatchRequest) returns (stream EventMessage);
+  rpc WatchTransfer(WatchRequest) returns (stream EventMessage);
+  rpc WatchRuntime(WatchRuntimeRequest) returns (stream EventMessage);
+}
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_WARNING = 2;
+  SEVERITY_ERROR = 3;
+}
+
+message Event {
+  string id = 1;
+  string type = 2;
+  google.protobuf.Timestamp timestamp = 3;
+  string resource_id = 4;
+  string resource_type = 5;
+  uint64 sequence = 6;
+  Severity severity = 7;
+  string session_id = 8;
+  string workspace_id = 9;
+  string execution_id = 10;
+  string transfer_id = 11;
+  google.protobuf.Struct payload = 12;
+}
+
+// Cursor is the position of the last event received. The sequence is valid
+// only for the runtime instance that generated it.
+message Cursor {
+  string instance_id = 1;
+  uint64 sequence = 2;
+}
+
+message Gap {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_RETENTION = 1;        // The events are no longer available.
+    REASON_SLOW_CONSUMER = 2;
+    REASON_INSTANCE_CHANGED = 3; // The runtime was restarted.
+  }
+  Reason reason = 1;
+  // Range of the sequences not available. It could include events of other
+  // clients or excluded by the filter.
+  uint64 from_sequence = 2;
+  uint64 to_sequence = 3;
+}
+
+message Heartbeat {}
+
+message EventMessage {
+  oneof message {
+    Event event = 1;
+    Gap gap = 2;
+    Heartbeat heartbeat = 3;
+  }
+  Cursor cursor = 4;
+}
+
+message EventFilter {
+  string session_id = 1;
+  string workspace_id = 2;
+  string execution_id = 3;
+  string transfer_id = 4;
+  repeated string types = 5; // Also by prefix, i.e. "execution.*".
+  Severity min_severity = 6;
+}
+
+message SubscribeEventsRequest {
+  EventFilter filter = 1;
+  Cursor after = 2;        // Not defined: only the new events.
+  bool from_beginning = 3; // All the events available.
+}
+
+message WatchRequest {
+  string resource_id = 1;
+  Cursor after = 2;
+}
+
+message WatchRuntimeRequest { Cursor after = 1; }

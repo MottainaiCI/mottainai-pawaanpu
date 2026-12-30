@@ -1,0 +1,50 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.data;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/data;datapb";
+
+// The transfer is identified by the metadata x-pawaanpu-transfer (id) and
+// x-pawaanpu-transfer-token, returned by the control plane. The path isn't a
+// parameter of the data plane.
+service ArchiveTransferService {
+  rpc UploadArchive(stream UploadChunk) returns (UploadResult);
+  rpc FetchArchive(FetchRequest) returns (stream FetchChunk);
+}
+
+// RootfsTransferService receives the archive authorized by
+// IsolationService.PrepareRootfs.
+service RootfsTransferService {
+  rpc UploadRootfs(stream UploadChunk) returns (UploadResult);
+}
+
+message UploadChunk {
+  oneof payload {
+    bytes data = 1;
+    Trailer trailer = 2; // Last message. Without it the upload is incomplete.
+  }
+}
+
+message Trailer {
+  string sha256 = 1; // Of all the data of the stream.
+  uint64 size = 2;
+}
+
+message UploadResult {
+  string transfer_id = 1;
+  uint64 content_bytes = 2;
+  uint64 entries = 3;
+  bool atomic = 4;
+}
+
+message FetchRequest {}
+
+message FetchChunk {
+  oneof payload {
+    bytes data = 1;
+    Trailer trailer = 2;
+  }
+}

@@ -1,0 +1,34 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.common;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/common;commonpb";
+
+// Identity is the authenticated client: it comes from the certificate
+// (mutual TLS) or from the peer credentials (unix socket).
+message Identity {
+  string name = 1; // cert:<common name>, delegated:<common name> or uid:<uid>,
+                   // with the prefix <namespace>/ on the listeners with a namespace.
+  bool admin = 2;
+  // Operations permitted by the policy of the transport in use.
+  repeated string permissions = 3;
+}
+
+message PageRequest {
+  uint32 page_size = 1;
+  string page_token = 2;
+}
+
+message PageResponse {
+  string next_page_token = 1; // Empty on the last page.
+}
+
+enum Plane {
+  PLANE_UNSPECIFIED = 0;
+  PLANE_CONTROL = 1;
+  PLANE_DATA = 2;
+  PLANE_EVENTS = 3;
+}

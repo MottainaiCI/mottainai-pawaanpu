@@ -1,0 +1,787 @@
+openapi: 3.1.0
+info:
+  title: Mottainai Pawaanpu Gateway
+  version: "1"
+  license: {name: GPL-3.0-or-later}
+  description: |
+    REST API of pawaanpu-gateway. The 64 bit numbers are strings and the bytes
+    are base64, like the JSON format of protobuf. The operations that create a
+    resource accept the header Idempotency-Key.
+
+    The requests use separate limits and separate connections to the runtime
+    for every plane, but a HTTP/2 connection to the gateway is shared by them:
+    it doesn't have the isolation of the three connections of the native
+    protocol.
+servers:
+  - url: /api/v1
+security:
+  - bearer: []
+  - mtls: []
+paths:
+  /runtimes:
+    get:
+      operationId: getRuntimes
+      tags: [runtimes]
+      summary: "List the visible runtimes. Filter with label.<name>=<value>"
+      description: "Permission: runtime.read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {runtimes: {type: array, items: {$ref: "#/components/schemas/Runtime"}}}}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntime
+      tags: [runtimes]
+      summary: "Information and permissions of the user"
+      description: "Permission: runtime.read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Runtime"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/registration:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+    put:
+      operationId: putRuntimesByruntimeRegistration
+      tags: [runtimes]
+      summary: "Register a runtime or renew its registration (registrars only)"
+      description: "Permission: registrars"
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Registration"}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Runtime"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteRuntimesByruntimeRegistration
+      tags: [runtimes]
+      summary: "Remove a registration (its registrar only)"
+      description: "Permission: registrars"
+      responses:
+        "204": {description: Done}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/capabilities:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeCapabilities
+      tags: [runtimes]
+      summary: "Capabilities of the runtime"
+      description: "Permission: runtime.read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Capabilities"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/health:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeHealth
+      tags: [runtimes]
+      summary: "State of the listeners of the runtime"
+      description: "Permission: runtime.read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Health"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/sessions:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: postRuntimesByruntimeSessions
+      tags: [sessions]
+      summary: "Open the session of the user, or return that in use. It is optional: the other operations open it"
+      description: "Permission: runtime.read"
+      responses:
+        "201": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Session"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/sessions/{id}:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    delete:
+      operationId: deleteRuntimesByruntimeSessionsByid
+      tags: [sessions]
+      summary: "Close the session of the user"
+      description: "Permission: runtime.read"
+      responses:
+        "204": {description: Done}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/isolation-profiles:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeIsolationProfiles
+      tags: [workspaces]
+      summary: "List the isolation profiles that the user can select"
+      description: "Permission: isolation.read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {profiles: {type: array, items: {$ref: "#/components/schemas/IsolationProfile"}}}}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/workspaces:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: postRuntimesByruntimeWorkspaces
+      tags: [workspaces]
+      summary: "Create a workspace"
+      description: "Permission: workspace.create"
+      requestBody: {required: false, content: {application/json: {schema: {$ref: "#/components/schemas/NewWorkspace"}}}}
+      responses:
+        "201": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Workspace"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    get:
+      operationId: getRuntimesByruntimeWorkspaces
+      tags: [workspaces]
+      summary: "List the workspaces of the user"
+      description: "Permission: workspace.read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {workspaces: {type: array, items: {$ref: "#/components/schemas/Workspace"}}}}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/workspaces/{id}:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeWorkspacesByid
+      tags: [workspaces]
+      summary: "Attributes of a workspace"
+      description: "Permission: workspace.read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Workspace"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    patch:
+      operationId: patchRuntimesByruntimeWorkspacesByid
+      tags: [workspaces]
+      summary: "Modify a workspace"
+      description: "Permission: workspace.update"
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/WorkspaceUpdate"}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Workspace"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteRuntimesByruntimeWorkspacesByid
+      tags: [workspaces]
+      summary: "Remove a workspace"
+      description: "Permission: workspace.destroy"
+      parameters:
+        - {name: force, in: query, required: false, description: "Stop its executions and transfers", schema: {type: boolean}}
+      responses:
+        "204": {description: Done}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/workspaces/{id}/usage:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeWorkspacesByidUsage
+      tags: [workspaces]
+      summary: "Disk usage"
+      description: "Permission: workspace.read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Usage"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/workspaces/{id}/files:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeWorkspacesByidFiles
+      tags: [files]
+      summary: "List a directory"
+      description: "Permission: filesystem.read"
+      parameters:
+        - {name: path, in: query, required: false, description: "Path relative to the workspace, default its root", schema: {type: string}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {entries: {type: array, items: {$ref: "#/components/schemas/File"}}}}}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteRuntimesByruntimeWorkspacesByidFiles
+      tags: [files]
+      summary: "Remove a file or a directory"
+      description: "Permission: filesystem.write"
+      parameters:
+        - {name: path, in: query, required: true, description: "Path relative to the workspace", schema: {type: string}}
+        - {name: recursive, in: query, required: false, description: "Remove also the content", schema: {type: boolean}}
+      responses:
+        "204": {description: Done}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/workspaces/{id}/files/stat:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeWorkspacesByidFilesStat
+      tags: [files]
+      summary: "Attributes of a file"
+      description: "Permission: filesystem.read"
+      parameters:
+        - {name: path, in: query, required: false, description: "Path relative to the workspace, default its root", schema: {type: string}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/File"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/workspaces/{id}/files/checksum:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeWorkspacesByidFilesChecksum
+      tags: [files]
+      summary: "SHA-256 of a file"
+      description: "Permission: filesystem.read"
+      parameters:
+        - {name: path, in: query, required: true, description: "Path relative to the workspace", schema: {type: string}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Checksum"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/workspaces/{id}/files/search:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeWorkspacesByidFilesSearch
+      tags: [files]
+      summary: "Search by base name"
+      description: "Permission: filesystem.read"
+      parameters:
+        - {name: path, in: query, required: false, description: "Path relative to the workspace, default its root", schema: {type: string}}
+        - {name: pattern, in: query, required: true, description: "Glob on the base name", schema: {type: string}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {entries: {type: array, items: {$ref: "#/components/schemas/File"}}}}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/workspaces/{id}/files/directories:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: postRuntimesByruntimeWorkspacesByidFilesDirectories
+      tags: [files]
+      summary: "Create a directory and its parents"
+      description: "Permission: filesystem.write"
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NewDirectory"}}}}
+      responses:
+        "204": {description: Done}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/workspaces/{id}/files/rename:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: postRuntimesByruntimeWorkspacesByidFilesRename
+      tags: [files]
+      summary: "Rename a file"
+      description: "Permission: filesystem.write"
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Rename"}}}}
+      responses:
+        "204": {description: Done}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/workspaces/{id}/files/chmod:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: postRuntimesByruntimeWorkspacesByidFilesChmod
+      tags: [files]
+      summary: "Modify the permissions"
+      description: "Permission: filesystem.write"
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Chmod"}}}}
+      responses:
+        "204": {description: Done}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/workspaces/{id}/files/content:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeWorkspacesByidFilesContent
+      tags: [files]
+      summary: "Content of a file (data plane). An incomplete answer is always interrupted, never closed regularly"
+      description: "Permission: filesystem.read"
+      parameters:
+        - {name: path, in: query, required: true, description: "Path relative to the workspace", schema: {type: string}}
+      responses:
+        "200": {description: Content, content: {application/octet-stream: {schema: {type: string, format: binary}}}}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      operationId: putRuntimesByruntimeWorkspacesByidFilesContent
+      tags: [files]
+      summary: "Write a file (data plane). Content-Encoding gzip and zstd are supported"
+      description: "Permission: filesystem.write"
+      parameters:
+        - {name: path, in: query, required: true, description: "Path relative to the workspace", schema: {type: string}}
+        - {name: mode, in: query, required: false, description: "Permissions, as a decimal number", schema: {type: integer}}
+        - {name: policy, in: query, required: false, description: "What to do if it exists", schema: {type: string, enum: [fail_if_exists, replace]}}
+      requestBody: {required: true, content: {application/octet-stream: {schema: {type: string, format: binary}}, application/x-tar: {schema: {type: string, format: binary}}}}
+      responses:
+        "204": {description: Done}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/executions:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: postRuntimesByruntimeExecutions
+      tags: [executions]
+      summary: "Start a process. It returns immediately"
+      description: "Permission: execution.start"
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NewExecution"}}}}
+      responses:
+        "202": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Execution"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    get:
+      operationId: getRuntimesByruntimeExecutions
+      tags: [executions]
+      summary: "List the executions of the user"
+      description: "Permission: execution.read"
+      parameters:
+        - {name: workspace_id, in: query, required: false, description: "Only of a workspace", schema: {type: string}}
+        - {name: running, in: query, required: false, description: "Only those running", schema: {type: boolean}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {executions: {type: array, items: {$ref: "#/components/schemas/Execution"}}}}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/executions/{id}:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeExecutionsByid
+      tags: [executions]
+      summary: "State of an execution"
+      description: "Permission: execution.read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Execution"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteRuntimesByruntimeExecutionsByid
+      tags: [executions]
+      summary: "Stop an execution: SIGTERM and, after the grace period, SIGKILL"
+      description: "Permission: execution.cancel"
+      parameters:
+        - {name: grace, in: query, required: false, description: "Duration, i.e. 10s", schema: {type: string}}
+      responses:
+        "202": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Execution"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/executions/{id}/signal:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: postRuntimesByruntimeExecutionsByidSignal
+      tags: [executions]
+      summary: "Send a signal"
+      description: "Permission: execution.signal"
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/Signal"}}}}
+      responses:
+        "204": {description: Done}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/executions/{id}/wait:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeExecutionsByidWait
+      tags: [executions]
+      summary: "Wait for the end"
+      description: "Permission: execution.read"
+      parameters:
+        - {name: timeout, in: query, required: false, description: "Duration, default 30s and max 5m", schema: {type: string}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Execution"}}}}
+        "202": {description: Still running, content: {application/json: {schema: {$ref: "#/components/schemas/Execution"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/executions/{id}/logs:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeExecutionsByidLogs
+      tags: [executions]
+      summary: "Output: a page (application/json), a stream of events chunk, gap and end (text/event-stream, resumed by Last-Event-ID) or only the text (text/plain)"
+      description: "Permission: execution.logs"
+      parameters:
+        - {name: offset, in: query, required: false, description: "Value of next_offset of a previous answer", schema: {type: integer}}
+        - {name: max_bytes, in: query, required: false, description: "Size of the page, max 1 MiB", schema: {type: integer}}
+        - {name: follow, in: query, required: false, description: "With text/plain: until the end of the execution", schema: {type: boolean}}
+      responses:
+        "200": {description: Output, content: {application/json: {schema: {$ref: "#/components/schemas/LogPage"}}, text/event-stream: {schema: {type: string}}, text/plain: {schema: {type: string}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/executions/{id}/terminal:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeExecutionsByidTerminal
+      tags: [executions]
+      summary: "WebSocket (subprotocol pawaanpu.terminal.v1). Client: binary messages are the input, texts are {type: resize|eof|detach, rows, cols}. Server: binary messages are a byte with the stream (1 stdout, 2 stderr, 3 terminal) and the output, texts are {type: gap|end|detached|error, exit_code, next_offset, message}"
+      description: "Permission: execution.attach"
+      parameters:
+        - {name: offset, in: query, required: false, description: "Offset of the output", schema: {type: integer}}
+        - {name: tail, in: query, required: false, description: "Only the new output", schema: {type: boolean}}
+        - {name: cancel_on_disconnect, in: query, required: false, description: "Stop the execution if the client disappears", schema: {type: boolean}}
+      responses:
+        "101": {description: WebSocket}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/transfers:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: postRuntimesByruntimeTransfers
+      tags: [transfers]
+      summary: "Prepare a transfer: then send or receive its content once, in 10 minutes"
+      description: "Permission: archive.upload, archive.fetch, filesystem.read or filesystem.write"
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NewTransfer"}}}}
+      responses:
+        "201": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Transfer"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    get:
+      operationId: getRuntimesByruntimeTransfers
+      tags: [transfers]
+      summary: "List the transfers of the user created here"
+      description: "Permission: none"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {transfers: {type: array, items: {$ref: "#/components/schemas/Transfer"}}}}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/transfers/{id}:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeTransfersByid
+      tags: [transfers]
+      summary: "State of a transfer"
+      description: "Permission: none"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Transfer"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteRuntimesByruntimeTransfersByid
+      tags: [transfers]
+      summary: "Cancel a transfer"
+      description: "Permission: none"
+      responses:
+        "202": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Transfer"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/transfers/{id}/content:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    put:
+      operationId: putRuntimesByruntimeTransfersByidContent
+      tags: [transfers]
+      summary: "Send a tar archive or a file (data plane). Content-Encoding gzip and zstd are supported"
+      description: "Permission: of the transfer"
+      requestBody: {required: true, content: {application/octet-stream: {schema: {type: string, format: binary}}, application/x-tar: {schema: {type: string, format: binary}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Transfer"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    get:
+      operationId: getRuntimesByruntimeTransfersByidContent
+      tags: [transfers]
+      summary: "Receive a tar archive or a file (data plane). An incomplete answer is always interrupted, never closed regularly"
+      description: "Permission: of the transfer"
+      responses:
+        "200": {description: Content, content: {application/octet-stream: {schema: {type: string, format: binary}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/secrets:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: postRuntimesByruntimeSecrets
+      tags: [secrets]
+      summary: "Store a secret. The value is never returned"
+      description: "Permission: secrets.inject"
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NewSecret"}}}}
+      responses:
+        "201": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Secret"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    get:
+      operationId: getRuntimesByruntimeSecrets
+      tags: [secrets]
+      summary: "List the references of the secrets"
+      description: "Permission: secrets.read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {type: object, properties: {secrets: {type: array, items: {$ref: "#/components/schemas/Secret"}}}}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/secrets/{id}:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeSecretsByid
+      tags: [secrets]
+      summary: "State of a secret"
+      description: "Permission: secrets.read"
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Secret"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteRuntimesByruntimeSecretsByid
+      tags: [secrets]
+      summary: "Revoke a secret"
+      description: "Permission: secrets.revoke"
+      responses:
+        "204": {description: Done}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/secrets/{id}/attachments/{execution}:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+      - {name: id, in: path, required: true, schema: {type: string}}
+      - {name: execution, in: path, required: true, schema: {type: string}}
+    put:
+      operationId: putRuntimesByruntimeSecretsByidAttachmentsByexecution
+      tags: [secrets]
+      summary: "Write a secret for a running execution"
+      description: "Permission: secrets.attach"
+      requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NewAttachment"}}}}
+      responses:
+        "200": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Attachment"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      operationId: deleteRuntimesByruntimeSecretsByidAttachmentsByexecution
+      tags: [secrets]
+      summary: "Remove a secret from an execution"
+      description: "Permission: secrets.attach"
+      responses:
+        "204": {description: Done}
+        default: {$ref: "#/components/responses/Error"}
+  /runtimes/{runtime}/events:
+    parameters:
+      - {name: runtime, in: path, required: true, schema: {type: string}}
+    get:
+      operationId: getRuntimesByruntimeEvents
+      tags: [events]
+      summary: "Events of the runtime (text/event-stream), resumed by Last-Event-ID"
+      description: "Permission: events.subscribe"
+      parameters:
+        - {name: after, in: query, required: false, description: "Cursor <instance>:<sequence>, like Last-Event-ID", schema: {type: string}}
+        - {name: type, in: query, required: false, description: "Type of event, also by prefix (execution.*). Repeatable", schema: {type: string}}
+        - {name: workspace_id, in: query, required: false, description: "Filter", schema: {type: string}}
+        - {name: execution_id, in: query, required: false, description: "Filter", schema: {type: string}}
+        - {name: transfer_id, in: query, required: false, description: "Filter", schema: {type: string}}
+        - {name: session_id, in: query, required: false, description: "Filter", schema: {type: string}}
+        - {name: min_severity, in: query, required: false, description: "Filter", schema: {type: string, enum: [info, warning, error]}}
+      responses:
+        "200": {description: Events, content: {text/event-stream: {schema: {type: string}}}}
+        default: {$ref: "#/components/responses/Error"}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, description: OIDC access token or token of a service account}
+    mtls: {type: mutualTLS}
+  responses:
+    Error: {description: Error, content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}}
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: {type: object, properties: {code: {type: string}, reason: {type: string}, message: {type: string}}}
+    Runtime:
+      type: object
+      properties:
+        id: {type: string}
+        labels: {type: object, additionalProperties: {type: string}}
+        static: {type: boolean}
+        status: {type: string, enum: [unknown, online, offline]}
+        endpoint: {type: object}
+        info: {type: object, description: Read from the runtime on the connections}
+        registered_at: {type: string, format: date-time}
+        last_heartbeat: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        permissions: {type: array, items: {type: string}}
+    Registration:
+      type: object
+      required: [endpoint]
+      properties:
+        labels: {type: object, additionalProperties: {type: string}}
+        ttl_seconds: {type: integer}
+        endpoint: {type: object, properties: {transport: {type: string, enum: [tcp, vsock]}, host: {type: string}, cid: {type: integer}, ports: {type: object, properties: {control: {type: integer}, data: {type: integer}, events: {type: integer}}}}}
+    Capabilities:
+      type: object
+      properties:
+        protocol_version: {type: string}
+        compressions: {type: array, items: {type: string}}
+        default_compression: {type: string}
+        transports: {type: array, items: {type: string}}
+        features: {type: array, items: {type: string}}
+        chunk_size: {type: integer}
+        max_compressed_size: {type: string, description: 64 bit number}
+        max_extracted_size: {type: string, description: 64 bit number}
+    Health:
+      type: object
+      properties:
+        status: {type: string}
+        listeners: {type: array, items: {type: object}}
+    Session:
+      type: object
+      properties:
+        id: {type: string}
+        identity: {type: object}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        client_name: {type: string}
+    NewWorkspace:
+      type: object
+      properties:
+        name: {type: string}
+        labels: {type: object, additionalProperties: {type: string}}
+        quota_bytes: {type: string, description: 64 bit number}
+        session_policy: {type: string, enum: [SESSION_POLICY_UNSPECIFIED, SESSION_POLICY_TERMINATE, SESSION_POLICY_KEEP]}
+        isolation: {type: string, description: isolation profile, between those permitted by the runtime}
+    WorkspaceUpdate:
+      type: object
+      properties:
+        name: {type: string}
+        quota_bytes: {type: string, description: 64 bit number}
+        session_policy: {type: string, enum: [SESSION_POLICY_UNSPECIFIED, SESSION_POLICY_TERMINATE, SESSION_POLICY_KEEP]}
+        set_labels: {type: object, additionalProperties: {type: string}}
+        remove_labels: {type: array, items: {type: string}}
+    IsolationProfile:
+      type: object
+      properties:
+        name: {type: string}
+        state: {type: string, enum: [PROFILE_STATE_AVAILABLE, PROFILE_STATE_DRAIN, PROFILE_STATE_REMOVING], description: Only the first one accepts new workspaces}
+        mode: {type: string}
+        network: {type: string}
+        has_rootfs: {type: boolean}
+        root: {type: boolean}
+        arch: {type: string}
+    Workspace:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        owner: {type: string}
+        labels: {type: object, additionalProperties: {type: string}}
+        quota_bytes: {type: string, description: 64 bit number}
+        session_policy: {type: string, enum: [SESSION_POLICY_UNSPECIFIED, SESSION_POLICY_TERMINATE, SESSION_POLICY_KEEP]}
+        created_at: {type: string, format: date-time}
+    Usage:
+      type: object
+      properties:
+        bytes: {type: string, description: 64 bit number}
+        files: {type: string, description: 64 bit number}
+        quota_bytes: {type: string, description: 64 bit number}
+    File:
+      type: object
+      properties:
+        path: {type: string}
+        type: {type: string, enum: [FILE_TYPE_REGULAR, FILE_TYPE_DIRECTORY, FILE_TYPE_SYMLINK, FILE_TYPE_OTHER]}
+        size: {type: string, description: 64 bit number}
+        mode: {type: integer}
+        uid: {type: integer}
+        gid: {type: integer}
+        modified_at: {type: string, format: date-time}
+    Checksum:
+      type: object
+      properties:
+        sha256: {type: string}
+        size: {type: string, description: 64 bit number}
+    NewDirectory:
+      type: object
+      required: [path]
+      properties:
+        path: {type: string}
+        mode: {type: integer}
+    Rename:
+      type: object
+      required: [source, destination]
+      properties:
+        source: {type: string}
+        destination: {type: string}
+    Chmod:
+      type: object
+      required: [path, mode]
+      properties:
+        path: {type: string}
+        mode: {type: integer}
+    NewExecution:
+      type: object
+      required: [workspace_id, command]
+      properties:
+        workspace_id: {type: string}
+        command: {type: array, items: {type: string}}
+        name: {type: string}
+        env: {type: object, additionalProperties: {type: string}}
+        working_dir: {type: string}
+        stdin: {type: boolean}
+        tty: {type: boolean}
+        terminal_size: {type: object, properties: {rows: {type: integer}, cols: {type: integer}}}
+        timeout: {type: string, description: "Seconds, i.e. 60s"}
+        secrets: {type: array, items: {type: object, properties: {secret_id: {type: string}, env: {type: string}, file: {type: string}}}}
+        session_policy: {type: string, enum: [SESSION_POLICY_UNSPECIFIED, SESSION_POLICY_TERMINATE, SESSION_POLICY_KEEP]}
+        log_limit_policy: {type: string}
+        memory_limit: {type: string, description: 64 bit number}
+        cpu_limit_millis: {type: integer}
+        pids_limit: {type: integer}
+    Execution:
+      type: object
+      properties:
+        id: {type: string}
+        workspace_id: {type: string}
+        session_id: {type: string}
+        name: {type: string}
+        state: {type: string, enum: [EXECUTION_STATE_RUNNING, EXECUTION_STATE_EXITED, EXECUTION_STATE_CANCELLED, EXECUTION_STATE_TIMED_OUT, EXECUTION_STATE_FAILED]}
+        exit_code: {type: integer}
+        message: {type: string}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+        pid: {type: integer}
+        tty: {type: boolean}
+    Signal:
+      type: object
+      required: [signal]
+      properties:
+        signal: {type: integer}
+    LogPage:
+      type: object
+      properties:
+        messages: {type: array, items: {type: object, properties: {chunk: {type: object, properties: {stream: {type: string}, data: {type: string, format: byte}, timestamp: {type: string}, offset: {type: string}}}, gap: {type: object}, end: {type: object}, next_offset: {type: string}}}}
+        next_offset: {type: string, description: 64 bit number}
+        eof: {type: boolean}
+    NewTransfer:
+      type: object
+      required: [direction, workspace_id]
+      properties:
+        direction: {type: string, enum: [upload, fetch]}
+        kind: {type: string, enum: [archive, file]}
+        workspace_id: {type: string}
+        path: {type: string}
+        policy: {type: string, enum: [fail_if_exists, replace, merge]}
+        mode: {type: integer}
+    Transfer:
+      type: object
+      properties:
+        id: {type: string}
+        runtime_id: {type: string}
+        direction: {type: string}
+        kind: {type: string}
+        workspace_id: {type: string}
+        path: {type: string}
+        policy: {type: string}
+        mode: {type: integer}
+        state: {type: string, enum: [pending, running, completed, failed, cancelled]}
+        error: {type: string}
+        runtime_transfer_id: {type: string}
+        wire_bytes: {type: integer}
+        content_url: {type: string}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time}
+    NewSecret:
+      type: object
+      required: [name, value]
+      properties:
+        name: {type: string}
+        value: {type: string, format: byte, writeOnly: true}
+        ttl: {type: string, description: "Seconds, i.e. 60s"}
+    Secret:
+      type: object
+      properties:
+        id: {type: string}
+        name: {type: string}
+        state: {type: string}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        execution_ids: {type: array, items: {type: string}}
+    NewAttachment:
+      type: object
+      required: [file]
+      properties:
+        file: {type: string}
+    Attachment:
+      type: object
+      properties:
+        path: {type: string}

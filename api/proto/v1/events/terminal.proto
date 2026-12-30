@@ -1,0 +1,40 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.events;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/events;eventspb";
+
+import "v1/events/logs.proto";
+
+service TerminalService {
+  // AttachTerminal attaches to an execution with a PTY.
+  rpc AttachTerminal(stream TerminalInput) returns (stream LogMessage);
+  // AttachProcess attaches to an execution without a PTY.
+  rpc AttachProcess(stream TerminalInput) returns (stream LogMessage);
+}
+
+message AttachRequest {
+  string execution_id = 1;
+  uint64 offset = 2;
+  bool tail = 3; // Only the new output.
+  // Cancel the execution when the client is disconnected.
+  bool cancel_on_disconnect = 4;
+}
+
+message Resize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+message TerminalInput {
+  oneof input {
+    AttachRequest attach = 1; // First message.
+    bytes stdin = 2;
+    bool stdin_eof = 3; // Close the stdin (AttachProcess).
+    Resize resize = 4;
+    bool detach = 5; // Leave the execution running.
+  }
+}

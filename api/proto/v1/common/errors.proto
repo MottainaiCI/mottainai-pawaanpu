@@ -1,0 +1,28 @@
+// Copyright © 2026 Mottainai
+// See AUTHORS and LICENSE for the license details and contributors.
+
+syntax = "proto3";
+
+package mottainai.pawaanpu.v1.common;
+
+option go_package = "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/common;commonpb";
+
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+  ERROR_REASON_SESSION_INVALID = 1;
+  ERROR_REASON_TOKEN_INVALID = 2;
+  ERROR_REASON_TOKEN_WRONG_PLANE = 3;
+  ERROR_REASON_TRANSFER_UNAUTHORIZED = 4;
+  ERROR_REASON_TRANSFER_EXPIRED = 5;
+  ERROR_REASON_TRANSFER_CANCELLED = 6;
+  ERROR_REASON_INTEGRITY = 7;
+  ERROR_REASON_QUOTA = 8;
+  ERROR_REASON_LIMIT = 9;
+  ERROR_REASON_UNSAFE_ARCHIVE = 10;
+  ERROR_REASON_POLICY = 11;
+}
+
+// ErrorDetail is attached to the gRPC status of the errors.
+message ErrorDetail {
+  ErrorReason reason = 1;
+}
