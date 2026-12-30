@@ -1,4 +1,6 @@
-on: push
+on:
+  push:
+  pull_request:
 concurrency:
   group: ci-${{ github.head_ref || github.ref }}-${{ github.repository }}
   cancel-in-progress: true
@@ -13,12 +15,15 @@ jobs:
 
     steps:
 
+      # The repository uses SHA-256 hashes: checkout >= v6.0.3 is needed.
       - name: Checkout code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
 
       - name: Install Go ${{ matrix.go }}
-        uses: actions/setup-go@v3
+        uses: actions/setup-go@v7
         with:
+          # The dependencies are in the vendor directories.
+          cache: false
           go-version: ${{ matrix.go }}
 
       - name: Lint
@@ -32,8 +37,9 @@ jobs:
         run: make test-integrations
 
       - name: Install GoReleaser
-        uses: goreleaser/goreleaser-action@v4
+        uses: goreleaser/goreleaser-action@v7
         with:
+          version: "~> v2"
           install-only: true
 
       - name: Build test
