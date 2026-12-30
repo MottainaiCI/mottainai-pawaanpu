@@ -1,0 +1,245 @@
+/*
+Copyright © 2026 Mottainai
+See AUTHORS and LICENSE for the license details and contributors.
+*/
+
+// Package pki creates the certificates for the development, the tests and
+// the small installations. It doesn't replace a real certification authority.
+package pki
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"net"
+	"os"
+	"time"
+)
+
+// DefaultServerName is the DNS name of the certificate of the runtime,
+// verified by the clients of the vsock transport.
+const DefaultServerName = "mottainai-pawaanpu"
+
+// CA is a certification authority.
+type CA struct {
+	Cert *x509.Certificate
+	Key  *ecdsa.PrivateKey
+}
+
+func serial() (*big.Int, error) {
+	return rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+}
+
+// NewCA creates a certification authority.
+func NewCA(name string, validity time.Duration) (*CA, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	sn, err := serial()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	t := &x509.Certificate{
+		SerialNumber: sn, Subject: pkix.Name{CommonName: name},
+		NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(validity),
+		IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true,
+		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, t, t, &key.PublicKey, key)
+	if err != nil {
+		return nil, err
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	return &CA{Cert: cert, Key: key}, nil
+}
+
+// LoadCA reads a CA created with WriteFiles.
+func LoadCA(certFile, keyFile string) (*CA, error) {
+	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, err
+	}
+	key, ok := pair.PrivateKey.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("%s: only the ECDSA keys are supported", keyFile)
+	}
+	cert, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		return nil, err
+	}
+	return &CA{Cert: cert, Key: key}, nil
+}
+
+// Issue creates a certificate for a server (with hosts) or a client. It
+// returns the PEM of the certificate and of the key.
+func (ca *CA) Issue(name string, hosts []string, server bool, validity time.Duration) ([]byte, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	der, err := ca.Sign(&key.PublicKey, name, hosts, server, validity)
+	if err != nil {
+		return nil, nil, err
+	}
+	return encode(der, key)
+}
+
+// Sign creates a certificate, as DER, for an existing key.
+func (ca *CA) Sign(key crypto.PublicKey, name string, hosts []string, server bool, validity time.Duration) ([]byte, error) {
+	sn, err := serial()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	t := &x509.Certificate{
+		SerialNumber: sn, Subject: pkix.Name{CommonName: name},
+		NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(validity),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	if server {
+		t.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+		for _, h := range hosts {
+			if ip := net.ParseIP(h); ip != nil {
+				t.IPAddresses = append(t.IPAddresses, ip)
+			} else {
+				t.DNSNames = append(t.DNSNames, h)
+			}
+		}
+	}
+	return x509.CreateCertificate(rand.Reader, t, ca.Cert, key, ca.Key)
+}
+
+// PEM returns the certificate and the key of the CA.
+func (ca *CA) PEM() ([]byte, []byte, error) { return encode(ca.Cert.Raw, ca.Key) }
+
+func encode(der []byte, key *ecdsa.PrivateKey) ([]byte, []byte, error) {
+	k, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k}), nil
+}
+
+// WriteFiles writes the certificate and the key (mode 0600). The existing
+// files are never overwritten.
+func WriteFiles(certFile, keyFile string, cert, key []byte) error {
+	for _, f := range []struct {
+		name string
+		data []byte
+		mode os.FileMode
+	}{{keyFile, key, 0600}, {certFile, cert, 0644}} {
+		w, err := os.OpenFile(f.name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, f.mode)
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(f.data)
+		if cerr := w.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LoadCertificates reads all the certificates of a PEM file.
+func LoadCertificates(file string) ([]*x509.Certificate, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	ans := []*x509.Certificate{}
+	for {
+		var b *pem.Block
+		if b, data = pem.Decode(data); b == nil {
+			break
+		}
+		if b.Type != "CERTIFICATE" {
+			continue
+		}
+		c, err := x509.ParseCertificate(b.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+		ans = append(ans, c)
+	}
+	if len(ans) == 0 {
+		return nil, fmt.Errorf("no certificates found on %s", file)
+	}
+	return ans, nil
+}
+
+func tlsConfig(cert, key, ca string) (*tls.Config, *x509.CertPool, error) {
+	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
+		return nil, nil, fmt.Errorf("error on load certificate %s: %w", cert, err)
+	}
+	data, err := os.ReadFile(ca)
+	if err != nil {
+		return nil, nil, fmt.Errorf("error on load CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(data) {
+		return nil, nil, fmt.Errorf("no certificates found on %s", ca)
+	}
+	return &tls.Config{MinVersion: tls.VersionTLS13}, pool, nil
+}
+
+// ServerTLS returns the configuration of a listener. The certificate is read
+// for every connection: it could be renewed without a restart.
+func ServerTLS(cert, key, clientCA string, otherCAs ...*x509.Certificate) (*tls.Config, error) {
+	c, pool, err := tlsConfig(cert, key, clientCA)
+	if err != nil {
+		return nil, err
+	}
+	for _, ca := range otherCAs {
+		pool.AddCert(ca)
+	}
+	c.ClientAuth, c.ClientCAs = tls.RequireAndVerifyClientCert, pool
+	c.GetCertificate = func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		p, err := tls.LoadX509KeyPair(cert, key)
+		return &p, err
+	}
+	return c, nil
+}
+
+// ClientTLS returns the configuration of a client.
+func ClientTLS(cert, key, serverCA, serverName string) (*tls.Config, error) {
+	c, pool, err := tlsConfig(cert, key, serverCA)
+	if err != nil {
+		return nil, err
+	}
+	c.RootCAs, c.ServerName = pool, serverName
+	c.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
+		p, err := tls.LoadX509KeyPair(cert, key)
+		return &p, err
+	}
+	return c, nil
+}
+
+// LoadPool reads a file with one or more CAs.
+func LoadPool(file string) (*x509.CertPool, error) {
+	certs, err := LoadCertificates(file)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	for _, c := range certs {
+		pool.AddCert(c)
+	}
+	return pool, nil
+}
