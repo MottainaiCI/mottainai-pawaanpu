@@ -1,0 +1,8 @@
+# SYSLINUX, with the default entry.
+wait boot:
+sleep 1
+shot menu
+send
+# The entry has vga=ask: without a key the kernel waits 30 seconds.
+sleep 8
+press spc

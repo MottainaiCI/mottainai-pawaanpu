@@ -1,0 +1,24 @@
+# /etc/mottainai-pawaanpu/config.yml
+agent:
+  name: build1
+transports:
+  vsock:
+    enabled: false
+  # Local socket of pawaanpuctl. Each transport has its own section access.
+  unix:
+    enabled: true
+    access:
+      isolation_allowed: [ai, build]
+execution:
+  user: mottainai-pawaanpu
+isolation_profiles:
+  ai:
+    network: "netns:ai"
+  build:
+    network: "netns:build"
+# Create the networks before the clients are accepted, remove them at the end.
+hooks:
+  start:
+    - path: /usr/local/sbin/pawaanpu-net
+  stop:
+    - path: /usr/local/sbin/pawaanpu-net

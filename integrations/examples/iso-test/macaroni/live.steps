@@ -1,0 +1,28 @@
+# The kernel doesn't write on the serial port: the desktop needs a fixed time.
+sleep 60
+shot login
+type macaroni\tmacaroni
+sleep 5
+
+# From a text console, open a shell of root on the serial port.
+press ctrl-alt-f2
+sleep 2
+type macaroni
+sleep 2
+type macaroni
+sleep 2
+type sudo setsid -f agetty -a root -L 115200 ttyS0 dumb
+wait macaroni-phoenix.*#
+shot console
+
+run grep PRETTY_NAME /etc/os-release && uname -r
+run test -z "$(rc-status --crashed)"
+# The plugins of the panel are the last part of the desktop.
+run timeout 60 sh -c 'until pgrep panel-; do sleep 1; done'
+
+# The desktop is on the seventh console.
+press ctrl-alt-f7
+sleep 12
+shot desktop
+send poweroff
+off

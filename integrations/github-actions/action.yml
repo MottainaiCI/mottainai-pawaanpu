@@ -1,0 +1,38 @@
+# Composite action: copy this directory, with pawaanpu-build.sh, to
+# .github/actions/pawaanpu. See workflow.yml for an example.
+name: Mottainai Pawaanpu
+description: Execute a command on a runtime
+inputs:
+  endpoint: {description: "vsock:<cid>, tcp:<host> or unix:<directory>", required: true}
+  cert: {description: Client certificate (PEM), required: true}
+  key: {description: Key of the client certificate (PEM), required: true}
+  ca: {description: CA of the runtime (PEM), required: true}
+  run: {description: Command for sh -c, required: true}
+  artifacts: {description: Path to collect, required: false, default: ""}
+  output: {description: Local directory for the artifacts, required: false, default: artifacts}
+  env: {description: Names of the variables to send, required: false, default: ""}
+  secrets: {description: Names of the variables with credentials, required: false, default: ""}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      # The inputs are passed as variables: they are never part of the script.
+      env:
+        PAWAANPU_ENDPOINT: ${{ inputs.endpoint }}
+        INPUT_CERT: ${{ inputs.cert }}
+        INPUT_KEY: ${{ inputs.key }}
+        INPUT_CA: ${{ inputs.ca }}
+        INPUT_RUN: ${{ inputs.run }}
+        BUILD_ARTIFACTS: ${{ inputs.artifacts }}
+        BUILD_OUTPUT: ${{ inputs.output }}
+        BUILD_ENV: ${{ inputs.env }}
+        BUILD_SECRETS: ${{ inputs.secrets }}
+      run: |
+        umask 077
+        dir=$(mktemp -d "$RUNNER_TEMP/pawaanpu.XXXXXX")
+        trap 'rm -rf "$dir"' EXIT
+        printf '%s\n' "$INPUT_CERT" > "$dir/cert"
+        printf '%s\n' "$INPUT_KEY" > "$dir/key"
+        printf '%s\n' "$INPUT_CA" > "$dir/ca"
+        export PAWAANPU_CERT="$dir/cert" PAWAANPU_KEY="$dir/key" PAWAANPU_CA="$dir/ca"
+        "$GITHUB_ACTION_PATH/pawaanpu-build.sh" sh -c "$INPUT_RUN"

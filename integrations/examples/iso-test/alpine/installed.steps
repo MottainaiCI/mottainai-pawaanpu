@@ -1,0 +1,9 @@
+# The disk alone, without the ISO.
+wait login:
+send root
+wait localhost:~#
+run test -z "$(rc-status --crashed)"
+run mount | grep -q '^/dev/vda3 on / type ext4'
+shot installed
+send poweroff
+off

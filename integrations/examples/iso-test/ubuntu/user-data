@@ -1,0 +1,41 @@
+#cloud-config
+# Answers for the installer of Ubuntu Server 24.04: a minimal system with
+# mottainai-pawaanpu. The installer reads this file from a disk with the label CIDATA.
+autoinstall:
+  version: 1
+  locale: en_US.UTF-8
+  keyboard:
+    layout: us
+  timezone: Etc/UTC
+  source:
+    id: ubuntu-server-minimal
+  # Only the first disk, without LVM. The second one contains this file.
+  storage:
+    layout:
+      name: direct
+      match:
+        path: /dev/vda
+  # Only the packages of the ISO.
+  refresh-installer:
+    update: false
+  apt:
+    fallback: offline-install
+  ssh:
+    install-server: false
+  # Nobody signs in: the access is through Pawaanpu.
+  user-data:
+    users: []
+  late-commands:
+    - mkdir -p /run/seed
+    - mount -o ro LABEL=CIDATA /run/seed
+    - install -m 0755 /run/seed/mottainai-pawaanpu /run/seed/pawaanpuctl /target/usr/bin/
+    - install -m 0644 -t /target/etc/systemd/system /run/seed/mottainai-pawaanpu.service /run/seed/pawaanpu-provision.service
+    - install -d -m 0755 /target/etc/mottainai-pawaanpu
+    - install -d -m 0700 /target/etc/mottainai-pawaanpu/tls
+    - install -m 0600 /run/seed/config.yml /target/etc/mottainai-pawaanpu/
+    - cp /run/seed/setup.sh /target/root/setup.sh
+    - curtin in-target -- sh /root/setup.sh
+    - rm /target/root/setup.sh
+    - umount /run/seed
+    - echo "PAWAANPU IMAGE READY" > /dev/ttyS0
+  shutdown: poweroff

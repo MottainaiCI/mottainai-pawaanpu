@@ -1,0 +1,24 @@
+# Execute a script on the runtimes from the controller, without SSH. The
+# inventory defines pawaanpu_endpoint for every host.
+- hosts: builders
+  gather_facts: false
+  connection: local
+  environment:
+    PAWAANPU_ENDPOINT: "{{ pawaanpu_endpoint }}"
+    PAWAANPU_CERT: "{{ pawaanpu_cert }}"
+    PAWAANPU_KEY: "{{ pawaanpu_key }}"
+    PAWAANPU_CA: "{{ pawaanpu_ca }}"
+  tasks:
+    - name: Wait for the runtime
+      ansible.builtin.command: pawaanpuctl health
+      register: health
+      until: health.rc == 0
+      retries: 30
+      delay: 5
+      changed_when: false
+
+    - name: Execute the script
+      ansible.builtin.command:
+        argv: [pawaanpuctl, run, --workspace-from, "{{ playbook_dir }}/scripts", --max-duration, 30m, --, sh, ./configure.sh]
+      register: result
+      changed_when: "'changed' in result.stdout"

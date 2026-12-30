@@ -1,0 +1,5 @@
+# systemd-boot, with the default entry.
+wait Boot in
+sleep 1
+shot menu
+send

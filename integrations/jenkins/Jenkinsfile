@@ -1,0 +1,29 @@
+// Execute a build on a runtime. The agent needs only pawaanpuctl and
+// integrations/examples/ci/pawaanpu-build.sh. The certificates are credentials
+// of type "Secret file".
+pipeline {
+    agent any
+    options { timeout(time: 1, unit: 'HOURS') }
+    environment {
+        PAWAANPU_ENDPOINT = 'tcp:build1.example.org'
+        BUILD_ARTIFACTS = 'dist'
+        BUILD_OUTPUT = 'dist'
+        BUILD_ENV = 'BUILD_NUMBER GIT_COMMIT'
+        BUILD_SECRETS = 'DEPLOY_TOKEN'
+    }
+    stages {
+        stage('Build') {
+            steps {
+                withCredentials([
+                    file(credentialsId: 'pawaanpu-cert', variable: 'PAWAANPU_CERT'),
+                    file(credentialsId: 'pawaanpu-key', variable: 'PAWAANPU_KEY'),
+                    file(credentialsId: 'pawaanpu-ca', variable: 'PAWAANPU_CA'),
+                    string(credentialsId: 'deploy-token', variable: 'DEPLOY_TOKEN'),
+                ]) {
+                    sh 'pawaanpu-build.sh make dist'
+                }
+            }
+        }
+    }
+    post { always { archiveArtifacts artifacts: 'dist/**', allowEmptyArchive: true } }
+}

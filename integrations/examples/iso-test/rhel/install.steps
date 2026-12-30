@@ -1,0 +1,11 @@
+# The menu is graphical: Esc opens the prompt of ISOLINUX.
+sleep 6
+shot menu
+press esc
+sleep 2
+type linux inst.text console=tty0 console=ttyS0,115200
+wait Starting installer
+wait Installing
+shot install
+wait PAWAANPU IMAGE READY
+off

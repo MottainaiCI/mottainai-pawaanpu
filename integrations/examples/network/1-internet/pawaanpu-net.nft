@@ -1,0 +1,34 @@
+define uplink   = "eth0"
+define dns      = 10.20.0.53
+define internal = { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 }
+
+table inet pawaanpu
+delete table inet pawaanpu
+
+table inet pawaanpu {
+	# From the workspaces to the node itself: nothing.
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname "ai-host" ct state established,related accept
+		iifname "ai-host" counter reject
+	}
+
+	# From the workspaces to the other machines.
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		iifname "ai-host" ct state established,related accept
+		oifname "ai-host" ct state established,related accept
+
+		iifname "ai-host" ip daddr $dns meta l4proto { tcp, udp } th dport 53 accept
+		iifname "ai-host" oifname $uplink ip daddr != $internal counter accept
+
+		iifname "ai-host" counter reject
+		oifname "ai-host" counter drop
+	}
+
+	# The other machines see an address of the node.
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname $uplink ip saddr 10.90.0.0/24 counter masquerade
+	}
+}

@@ -1,0 +1,27 @@
+# Execute a job of GitLab CI on a runtime. The runner needs only pawaanpuctl and
+# integrations/examples/ci/pawaanpu-build.sh.
+#
+# PAWAANPU_CERT, PAWAANPU_KEY and PAWAANPU_CA are CI/CD variables of type File,
+# protected; DEPLOY_TOKEN is a masked variable.
+.pawaanpu:
+  variables:
+    PAWAANPU_ENDPOINT: tcp:build1.example.org
+  before_script:
+    - pawaanpuctl health
+
+build:
+  extends: .pawaanpu
+  stage: build
+  variables:
+    BUILD_ARTIFACTS: dist
+    BUILD_OUTPUT: dist
+    BUILD_ENV: CI_COMMIT_SHA CI_COMMIT_REF_NAME
+    BUILD_SECRETS: DEPLOY_TOKEN
+    BUILD_TIMEOUT: 50m
+  script:
+    - pawaanpu-build.sh make dist
+  timeout: 1h
+  interruptible: true
+  artifacts:
+    when: always
+    paths: [dist/]

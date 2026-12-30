@@ -1,0 +1,44 @@
+define workspaces = 10.90.0.0/24
+
+table inet pawaanpu
+delete table inet pawaanpu
+
+table inet pawaanpu {
+	# The customers have the same addresses: each one has its own list of
+	# connections, that is a zone.
+	chain zones {
+		type filter hook prerouting priority raw; policy accept;
+		iifname { "red-host", "red-up", "vrf-red" } ct zone set 101
+		iifname { "blue-host", "blue-up", "vrf-blue" } ct zone set 102
+	}
+	chain zones_node {
+		type filter hook output priority raw; policy accept;
+		oifname { "red-host", "red-up", "vrf-red" } ct zone set 101
+		oifname { "blue-host", "blue-up", "vrf-blue" } ct zone set 102
+	}
+
+	# From the workspaces and from the VLANs to the node itself: nothing.
+	chain input {
+		type filter hook input priority filter; policy accept;
+		iifname { "vrf-red", "vrf-blue" } ct state established,related accept
+		iifname { "vrf-red", "vrf-blue" } counter reject
+	}
+
+	# After the routing, the traffic of a VRF has the VRF as incoming interface.
+	chain forward {
+		type filter hook forward priority filter; policy accept;
+		iifname { "vrf-red", "vrf-blue" } ct state established,related accept
+		iifname "vrf-red" oifname "red-up" ip saddr $workspaces counter accept
+		iifname "vrf-blue" oifname "blue-up" ip saddr $workspaces counter accept
+
+		iifname { "vrf-red", "vrf-blue" } counter reject
+		oifname { "red-host", "red-up", "blue-host", "blue-up" } counter drop
+	}
+
+	# Each customer sees the address of the node on its VLAN.
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "red-up" ip saddr $workspaces counter masquerade
+		oifname "blue-up" ip saddr $workspaces counter masquerade
+	}
+}

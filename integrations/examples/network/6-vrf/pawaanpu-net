@@ -1,0 +1,85 @@
+#!/bin/sh
+# Networks of the Pawaanpu workspaces: pawaanpu-net [start|stop]
+# Each customer has a VRF: its own routing table and its own VLAN.
+set -e
+networks="red blue"
+uplink=eth0
+# IDs of the workspaces, that can use ping: see execution.isolation_uid_start.
+ping="1900000000 1967174399"
+
+exists() { ip link show dev "$1" >/dev/null 2>&1; }
+
+# remove <name>: the namespace deletes also the cable of the workspaces.
+remove() {
+	[ ! -e "/run/netns/$1" ] || ip netns del "$1"
+	# The route "unreachable" would remain in the table without the VRF.
+	if exists "vrf-$1"; then ip route flush vrf "vrf-$1"; fi
+	for i in "$1-host" "$1-up" "vrf-$1"; do
+		if exists "$i"; then ip link del "$i"; fi
+	done
+}
+
+if [ "${1:-start}" = stop ]; then
+	for n in $networks; do remove "$n"; done
+	nft 'table inet pawaanpu; delete table inet pawaanpu'
+	exit 0
+fi
+
+# ready <name>: the route is the last step, so without it the creation was
+# interrupted and the network is created again.
+ready() {
+	[ -e "/run/netns/$1" ] && exists "vrf-$1" && exists "$1-up" &&
+		[ -n "$(nsenter --net="/run/netns/$1" ip route show default)" ]
+}
+
+# customer <name> <VLAN and routing table> <address on the VLAN> <gateway>
+customer() {
+	if ready "$1"; then
+		# The kernel deletes this route if the VLAN goes down.
+		ip route replace default via "$4" vrf "vrf-$1"
+		return 0
+	fi
+	remove "$1"
+
+	# The routing table. Without the gateway the traffic is refused: it never
+	# continues with the routes of the node.
+	ip link add "vrf-$1" type vrf table "$2"
+	ip link set "vrf-$1" up
+	ip route add unreachable default metric 4278198272 vrf "vrf-$1"
+
+	# The way out: the VLAN of the customer.
+	ip link add link "$uplink" name "$1-up" type vlan id "$2"
+	ip link set "$1-up" master "vrf-$1"
+	ip addr add "$3" dev "$1-up"
+	ip link set "$1-up" up
+	ip route add default via "$4" vrf "vrf-$1"
+
+	# The workspaces: the addresses are the same for all the customers.
+	ip netns add "$1"
+	ip link add "$1-host" type veth peer name "$1-guest" netns "$1"
+	ip link set "$1-host" master "vrf-$1"
+	ip addr add 10.90.0.1/24 dev "$1-host"
+	ip link set "$1-host" up
+	inside="nsenter --net=/run/netns/$1"
+	$inside ip addr add 10.90.0.2/24 dev "$1-guest"
+	$inside ip link set lo up
+	$inside ip link set "$1-guest" up
+	$inside ip route add default via 10.90.0.1
+}
+
+# The rules before the networks: without them nothing is created.
+nft -f /etc/pawaanpu-net.nft
+
+customer red 101 10.101.0.10/24 10.101.0.1
+customer blue 102 10.102.0.10/24 10.102.0.1
+
+sysctl -q -w net.ipv4.ip_forward=1
+for n in $networks; do
+	nsenter --net="/run/netns/$n" sysctl -q -w "net.ipv4.ping_group_range=$ping" ||
+		echo "network $n: ping isn't available" >&2
+done
+
+# With the hooks of mottainai-pawaanpu: all the networks of its profiles.
+for n in ${PAWAANPU_NETWORKS:-}; do
+	[ -e "/run/netns/$n" ] || { echo "network $n of $PAWAANPU_CONFIG isn't defined in $0" >&2; exit 1; }
+done

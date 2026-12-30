@@ -1,0 +1,49 @@
+#!/bin/sh
+# Networks of the Pawaanpu workspaces: pawaanpu-net [start|stop]
+set -e
+networks="office"
+# IDs of the workspaces, that can use ping: see execution.isolation_uid_start.
+ping="1900000000 1967174399"
+
+if [ "${1:-start}" = stop ]; then
+	for n in $networks; do
+		[ ! -e "/run/netns/$n" ] || ip netns del "$n"
+	done
+	exit 0
+fi
+
+# ready <name>: the route is the last step, so without it the creation was
+# interrupted and the network is created again.
+ready() {
+	[ -e "/run/netns/$1" ] || return 1
+	[ -z "$(nsenter --net="/run/netns/$1" ip route show default)" ] || return 0
+	ip netns del "$1"
+	return 1
+}
+
+# vpn <name> <address>: the only interface is the tunnel.
+vpn() {
+	if ready "$1"; then return 0; fi
+	ip link del "wg-$1" 2>/dev/null || true
+	ip link add "wg-$1" type wireguard
+	wg setconf "wg-$1" "/etc/wireguard/pawaanpu-$1.conf"
+	ip netns add "$1"
+	ip link set "wg-$1" netns "$1"
+	inside="nsenter --net=/run/netns/$1"
+	$inside ip addr add "$2" dev "wg-$1"
+	$inside ip link set lo up
+	$inside ip link set "wg-$1" up
+	$inside ip route add default dev "wg-$1"
+}
+
+vpn office 10.80.0.2/32
+
+for n in $networks; do
+	nsenter --net="/run/netns/$n" sysctl -q -w "net.ipv4.ping_group_range=$ping" ||
+		echo "network $n: ping isn't available" >&2
+done
+
+# With the hooks of mottainai-pawaanpu: all the networks of its profiles.
+for n in ${PAWAANPU_NETWORKS:-}; do
+	[ -e "/run/netns/$n" ] || { echo "network $n of $PAWAANPU_CONFIG isn't defined in $0" >&2; exit 1; }
+done

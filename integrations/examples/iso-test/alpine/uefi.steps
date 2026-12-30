@@ -1,0 +1,17 @@
+# GRUB: c opens its command line.
+wait Linux virt
+key c
+wait grub>
+send linux /boot/vmlinuz-virt modules=loop,squashfs,sd-mod,usb-storage quiet console=tty0 console=ttyS0,115200
+wait grub>
+send initrd /boot/initramfs-virt
+wait grub>
+send boot
+wait login:
+send root
+wait localhost:~#
+run test -d /sys/firmware/efi
+run test -z "$(rc-status --crashed)"
+shot login
+send poweroff
+off

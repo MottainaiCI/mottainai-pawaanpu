@@ -1,0 +1,27 @@
+name: Build on a runtime
+on: push
+permissions:
+  contents: read
+jobs:
+  build:
+    # pawaanpuctl must be available on the runner.
+    runs-on: self-hosted
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/pawaanpu
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+        with:
+          endpoint: tcp:build1.example.org
+          cert: ${{ secrets.PAWAANPU_CERT }}
+          key: ${{ secrets.PAWAANPU_KEY }}
+          ca: ${{ secrets.PAWAANPU_CA }}
+          run: make dist
+          artifacts: dist
+          output: dist
+          env: GITHUB_SHA GITHUB_REF_NAME
+          secrets: DEPLOY_TOKEN
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: dist, path: dist, if-no-files-found: ignore}

@@ -1,0 +1,55 @@
+#!/bin/sh
+# Networks of the Pawaanpu workspaces: pawaanpu-net [start|stop]
+set -e
+networks="ai build"
+# IDs of the workspaces, that can use ping: see execution.isolation_uid_start.
+ping="1900000000 1967174399"
+
+if [ "${1:-start}" = stop ]; then
+	for n in $networks; do
+		[ ! -e "/run/netns/$n" ] || ip netns del "$n"
+	done
+	nft 'table inet pawaanpu; delete table inet pawaanpu'
+	exit 0
+fi
+
+# ready <name>: the route is the last step, so without it the creation was
+# interrupted and the network is created again.
+ready() {
+	[ -e "/run/netns/$1" ] || return 1
+	[ -z "$(nsenter --net="/run/netns/$1" ip route show default)" ] || return 0
+	ip netns del "$1"
+	return 1
+}
+
+# network <name> <prefix>: <prefix>.1 is the node, <prefix>.2 the workspaces.
+network() {
+	if ready "$1"; then return 0; fi
+	ip link del "$1-host" 2>/dev/null || true
+	ip netns add "$1"
+	ip link add "$1-host" type veth peer name "$1-guest" netns "$1"
+	ip addr add "$2.1/24" dev "$1-host"
+	ip link set "$1-host" up
+	inside="nsenter --net=/run/netns/$1"
+	$inside ip addr add "$2.2/24" dev "$1-guest"
+	$inside ip link set lo up
+	$inside ip link set "$1-guest" up
+	$inside ip route add default via "$2.1"
+}
+
+# The rules before the networks: without them nothing is created.
+nft -f /etc/pawaanpu-net.nft
+
+network ai 10.90.0
+network build 10.91.0
+
+sysctl -q -w net.ipv4.ip_forward=1
+for n in $networks; do
+	nsenter --net="/run/netns/$n" sysctl -q -w "net.ipv4.ping_group_range=$ping" ||
+		echo "network $n: ping isn't available" >&2
+done
+
+# With the hooks of mottainai-pawaanpu: all the networks of its profiles.
+for n in ${PAWAANPU_NETWORKS:-}; do
+	[ -e "/run/netns/$n" ] || { echo "network $n of $PAWAANPU_CONFIG isn't defined in $0" >&2; exit 1; }
+done

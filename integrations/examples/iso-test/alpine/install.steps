@@ -1,0 +1,12 @@
+# Installs the system on the empty disk. The virt ISO doesn't contain all the
+# packages, so this test needs the option --network.
+wait boot:
+send virt console=tty0 console=ttyS0,115200
+wait login:
+send root
+wait localhost:~#
+run ip link set eth0 up && udhcpc -q -i eth0
+run setup-apkrepos -1
+run ERASE_DISKS=/dev/vda setup-disk -m sys /dev/vda
+send poweroff
+off

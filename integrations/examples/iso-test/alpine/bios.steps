@@ -1,0 +1,11 @@
+# SYSLINUX: the console is added by hand, the ISO isn't modified.
+wait boot:
+send virt console=tty0 console=ttyS0,115200
+wait login:
+send root
+wait localhost:~#
+run test -z "$(rc-status --crashed)"
+run grep -q 3.24 /etc/alpine-release
+shot login
+send poweroff
+off

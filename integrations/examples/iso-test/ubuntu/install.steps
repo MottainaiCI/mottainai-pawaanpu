@@ -1,0 +1,15 @@
+# The menu is graphical: c opens the command line of GRUB.
+sleep 6
+shot menu
+press c
+sleep 2
+type linux /casper/vmlinuz autoinstall console=tty0 console=ttyS0,115200
+sleep 5
+type initrd /casper/initrd
+sleep 10
+type boot
+wait Linux version
+wait subiquity/Install/install
+shot install
+wait PAWAANPU IMAGE READY
+off

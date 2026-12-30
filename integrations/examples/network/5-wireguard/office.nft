@@ -1,0 +1,5 @@
+table inet wg_office
+
+[Peer]
+PublicKey = <public key of the node>
+AllowedIPs = 10.80.0.2/32

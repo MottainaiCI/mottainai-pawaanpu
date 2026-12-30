@@ -1,0 +1,14 @@
+# Alternative to the hooks of mottainai-pawaanpu.
+[Unit]
+Description=Networks of the Pawaanpu workspaces
+Wants=network-online.target
+After=network-online.target nftables.service
+Before=mottainai-pawaanpu.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/pawaanpu-net
+
+[Install]
+WantedBy=multi-user.target

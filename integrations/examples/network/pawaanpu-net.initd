@@ -1,0 +1,13 @@
+#!/sbin/openrc-run
+# Alternative to the hooks of mottainai-pawaanpu.
+description="Networks of the Pawaanpu workspaces"
+
+depend() {
+	need net
+	after nftables
+	before mottainai-pawaanpu
+}
+
+start() {
+	/usr/local/sbin/pawaanpu-net
+}

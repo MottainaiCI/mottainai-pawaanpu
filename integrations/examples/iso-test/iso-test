@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Start an ISO or a disk with QEMU and follow its serial console.
+
+The steps are lines of a file:
+  # text         comment
+  wait <regex>   wait for a text on the console
+  key <text>     write a text, without Enter
+  send <text>    write a text and Enter
+  run <command>  execute a command in the shell of the system: it must return 0
+  type <text>    write a text and Enter on the keyboard, with the US layout.
+                 \\t is the key Tab
+  press <keys>   press keys on the keyboard of the machine: ret, down, ctrl-alt-f2
+  sleep <secs>   let the time pass, i.e. for a desktop
+  shot <name>    save the screen in <name>.png
+  off            wait for the shutdown of the machine
+
+Exit code: 0 passed, 1 a step failed, 2 wrong options or QEMU not started.
+Python 3.8 or later, without other modules.
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+OVMF = [("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
+        ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"),
+        ("/usr/share/edk2-ovmf/OVMF_CODE.fd", "/usr/share/edk2-ovmf/OVMF_VARS.fd"),
+        ("/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd"),
+        ("/usr/share/edk2/x64/OVMF_CODE.4m.fd", "/usr/share/edk2/x64/OVMF_VARS.4m.fd")]
+ESCAPES = re.compile(rb"\x1b\[[0-9;?=]*[A-Za-z]|\x1b[()][A-Z0-9]|\x1b[=>78cM]|\r")
+
+
+class Failed(Exception):
+    pass
+
+
+def die(msg):
+    print("ERROR " + str(msg), file=sys.stderr)
+    sys.exit(2)
+
+
+def connect(path, qemu):
+    s = socket.socket(socket.AF_UNIX)
+    for _ in range(100):
+        try:
+            s.connect(path)
+            return s
+        except OSError:
+            if qemu.poll() is not None:
+                break
+            time.sleep(0.1)
+    raise Failed("QEMU not started: see qemu.log")
+
+
+class Console:
+    def __init__(self, sock, log, qemu):
+        self.sock, self.log, self.qemu = sock, log, qemu
+        self.raw, self.text = b"", ""
+
+    def read(self):
+        """Read what is available; False at the end of the machine."""
+        self.sock.settimeout(0.2)
+        try:
+            data = self.sock.recv(65536)
+        except socket.timeout:
+            return True
+        except OSError:
+            data = b""
+        # A sequence could be split between two reads.
+        self.raw = ESCAPES.sub(b"", self.raw + data)
+        cut = self.raw.rfind(b"\x1b") if b"\x1b" in self.raw[-16:] else len(self.raw)
+        clean, self.raw = self.raw[:cut].decode("utf-8", "replace"), self.raw[cut:]
+        self.text += clean
+        self.log.write(clean)
+        self.log.flush()
+        return bool(data)
+
+    def wait(self, regex, timeout):
+        end = time.monotonic() + timeout
+        alive = True
+        while True:
+            m = re.search(regex, self.text)
+            if m:
+                self.text = self.text[m.end():]  # The next step starts from here.
+                return m
+            if not alive:
+                raise Failed("the machine ended")
+            if time.monotonic() > end:
+                raise Failed("timeout after %ds" % timeout)
+            alive = self.read()
+
+    def write(self, text):
+        # One at a time, after the echo: a bootloader loses the characters that
+        # arrive while it draws the line.
+        for c in text.encode():
+            self.sock.sendall(bytes([c]))
+            self.read()
+            time.sleep(0.02)
+
+    def step(self, action, arg, timeout, out):
+        if action == "wait":
+            self.wait(arg, timeout)
+        elif action == "key":
+            self.write(arg)
+        elif action == "send":
+            self.write(arg + "\r")
+        elif action == "run":
+            # The echo of the command contains $? and not a number.
+            self.write(arg + '; echo "[exit:$?]"\r')
+            code = self.wait(r"\[exit:(\d+)\]", timeout).group(1)
+            if code != "0":
+                raise Failed("exit code " + code)
+        elif action == "shot":
+            qmp(out("qmp.sock"), "screendump", filename=out(os.path.basename(arg) + ".png"), format="png")
+        elif action == "press":
+            qmp(out("qmp.sock"), "send-key", keys=[{"type": "qcode", "data": k} for k in arg.split("-")])
+        elif action == "type":
+            for c in arg.replace("\\t", "\t") + "\n":
+                qmp(out("qmp.sock"), "send-key", keys=[{"type": "qcode", "data": k} for k in keys(c)], **{"hold-time": 20})
+                time.sleep(0.05)
+        elif action == "sleep":
+            end = time.monotonic() + float(arg)
+            while time.monotonic() < end:
+                if not self.read():
+                    raise Failed("the machine ended")
+        elif action == "off":
+            end = time.monotonic() + timeout
+            while self.read():
+                if time.monotonic() > end:
+                    raise Failed("the machine is still running")
+            self.qemu.wait(10)
+
+
+def qmp(path, command, **arguments):
+    """Execute a command on the monitor of QEMU."""
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(10)
+        s.connect(path)
+        f = s.makefile("rw")
+        f.readline()
+        for cmd in ({"execute": "qmp_capabilities"}, {"execute": command, "arguments": arguments}):
+            f.write(json.dumps(cmd) + "\n")
+            f.flush()
+            while True:
+                r = json.loads(f.readline() or '{"error": {"desc": "the machine ended"}}')
+                if "error" in r:
+                    raise Failed(r["error"]["desc"])
+                if "return" in r:
+                    break
+
+
+def keys(c):
+    """The keys of a character, with the US layout."""
+    names = {"\n": "ret", "\t": "tab", " ": "spc", "-": "minus", "=": "equal", "[": "bracket_left", "]": "bracket_right",
+             ";": "semicolon", "'": "apostrophe", "`": "grave_accent", "\\": "backslash", ",": "comma", ".": "dot",
+             "/": "slash"}
+    shifted = dict(zip('!@#$%^&*()_+{}:"~|<>?', "1234567890-=[];'`\\,./"))
+    if c in shifted or c.isupper():
+        return ["shift"] + keys(shifted.get(c, c.lower()))
+    return [names.get(c, c)]
+
+
+def load(path):
+    steps = []
+    for n, line in enumerate(open(path), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        action, _, arg = line.partition(" ")
+        if action not in ("wait", "key", "send", "run", "type", "press", "sleep", "shot", "off"):
+            die("%s:%d: unknown step %r" % (path, n, action))
+        steps.append((action, arg))
+    return steps
+
+
+def main():
+    p = argparse.ArgumentParser(description="Start an ISO or a disk with QEMU and follow its serial console")
+    p.add_argument("--iso")
+    p.add_argument("--disk", help="qcow2 disk, created if missing")
+    p.add_argument("--data", help="image added as a second disk, read-only, i.e. with the answers for an installer")
+    p.add_argument("--disk-size", default="4G")
+    p.add_argument("--uefi", action="store_true", help="UEFI in place of BIOS")
+    # The SYSLINUX of some systems doesn't start from a disk with BIOS and q35.
+    p.add_argument("--machine", help="type of machine of QEMU, default pc with BIOS and q35 with UEFI")
+    p.add_argument("--steps", required=True, action="append", help="can be repeated: the files are executed in order")
+    p.add_argument("--timeout", type=int, default=120, help="seconds for each step")
+    p.add_argument("--memory", default="1024", help="MiB")
+    p.add_argument("--network", action="store_true", help="access to the network of the node")
+    p.add_argument("--out", default="out", help="directory of the results")
+    a = p.parse_args()
+    if not a.iso and not a.disk:
+        die("--iso or --disk is mandatory")
+    for f in (a.iso, a.data):
+        if f and not os.path.exists(f):
+            die(f + " doesn't exist")
+    steps = [s for f in a.steps for s in load(f)]
+    os.makedirs(a.out, exist_ok=True)
+    out = lambda n: os.path.join(a.out, n)
+
+    # Without KVM the emulation is used, much slower.
+    cmd = ["qemu-system-x86_64", "-machine", a.machine or ("q35" if a.uefi else "pc"), "-accel", "kvm", "-accel", "tcg", "-cpu", "max", "-smp", "2",
+           "-m", a.memory, "-display", "none", "-no-reboot",
+           "-chardev", "socket,id=console,path=" + out("console.sock") + ",server=on,wait=on", "-serial", "chardev:console",
+           "-qmp", "unix:" + out("qmp.sock") + ",server=on,wait=off", "-nic", "user" if a.network else "none"]
+    if a.uefi:
+        code, variables = next((x for x in OVMF if os.path.exists(x[0])), (None, None))
+        if not code:
+            die("OVMF not found: install the package of the UEFI firmware")
+        # The entries created by an installer are here: keep them with the disk.
+        nvram = a.disk + ".vars" if a.disk else out("vars.fd")
+        if not os.path.exists(nvram):
+            shutil.copyfile(variables, nvram)
+        cmd += ["-drive", "if=pflash,format=raw,readonly=on,file=" + code, "-drive", "if=pflash,format=raw,file=" + nvram]
+    if a.disk:
+        if not os.path.exists(a.disk):
+            subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", a.disk, a.disk_size], check=True)
+        cmd += ["-drive", "if=none,id=disk0,format=qcow2,file=" + a.disk, "-device", "virtio-blk-pci,drive=disk0,bootindex=2"]
+    if a.iso:
+        cmd += ["-drive", "if=none,id=cd0,media=cdrom,format=raw,readonly=on,file=" + a.iso, "-device", "ide-cd,drive=cd0,bootindex=1"]
+    if a.data:
+        cmd += ["-drive", "if=none,id=data0,format=raw,readonly=on,file=" + a.data, "-device", "virtio-blk-pci,drive=data0"]
+    for s in (out("console.sock"), out("qmp.sock")):
+        if os.path.exists(s):
+            os.remove(s)
+
+    start, error = time.monotonic(), None
+    with open(out("qemu.log"), "w") as qlog, open(out("console.log"), "w") as clog:
+        qemu = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=qlog, stderr=qlog)
+        try:
+            try:
+                console = Console(connect(out("console.sock"), qemu), clog, qemu)
+            except Failed as e:
+                die(e)
+            for action, arg in steps:
+                t = time.monotonic()
+                try:
+                    console.step(action, arg, a.timeout, out)
+                except (Failed, OSError, ValueError, subprocess.TimeoutExpired) as e:
+                    error = "%s %s: %s" % (action, arg, e)
+                    print("FAIL %5.1fs %s" % (time.monotonic() - t, error), flush=True)
+                    try:
+                        qmp(out("qmp.sock"), "screendump", filename=out("failed.png"), format="png")
+                    except (Failed, OSError, ValueError):
+                        pass  # The machine already ended.
+                    break
+                print("ok   %5.1fs %s %s" % (time.monotonic() - t, action, arg), flush=True)
+        finally:
+            qemu.kill()
+            qemu.wait()
+            for s in (out("console.sock"), out("qmp.sock")):
+                if os.path.exists(s):
+                    os.remove(s)
+    total = round(time.monotonic() - start, 1)
+    with open(out("result.json"), "w") as f:
+        json.dump({"passed": error is None, "error": error, "seconds": total, "firmware": "uefi" if a.uefi else "bios",
+                   "iso": a.iso, "disk": a.disk}, f, indent=2)
+    print("%s in %.1fs" % ("FAILED" if error else "PASSED", total))
+    sys.exit(1 if error else 0)
+
+
+if __name__ == "__main__":
+    main()
