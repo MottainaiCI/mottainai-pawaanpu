@@ -1,0 +1,221 @@
+builds:
+  - id: mottainai-pawaanpu
+    main: ./cmd/mottainai-pawaanpu
+    binary: mottainai-pawaanpu
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm
+      - arm64
+
+    goarm:
+      - 6
+      - 7
+
+    ldflags:
+      - >-
+        -s -w
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildTime={{.Date}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildCommit={{.Commit}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildGoVersion={{ .Env.GOVERSION }}
+
+  - id: pawaanpuctl
+    main: ./cmd/pawaanpuctl
+    binary: pawaanpuctl
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm
+      - arm64
+
+    goarm:
+      - 6
+      - 7
+
+    ldflags:
+      - >-
+        -s -w
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildTime={{.Date}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildCommit={{.Commit}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildGoVersion={{ .Env.GOVERSION }}
+
+  - id: pawaanpu-gateway
+    main: ./cmd/pawaanpu-gateway
+    binary: pawaanpu-gateway
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+    ldflags:
+      - >-
+        -s -w
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildTime={{.Date}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildCommit={{.Commit}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildGoVersion={{ .Env.GOVERSION }}
+
+  - id: pawaanpu-mcp
+    main: ./cmd/pawaanpu-mcp
+    binary: pawaanpu-mcp
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+    ldflags:
+      - >-
+        -s -w
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildTime={{.Date}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildCommit={{.Commit}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildGoVersion={{ .Env.GOVERSION }}
+
+  - id: pawaanpu-relay
+    main: ./cmd/pawaanpu-relay
+    binary: pawaanpu-relay
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+    ldflags:
+      - >-
+        -s -w
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildTime={{.Date}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildCommit={{.Commit}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildGoVersion={{ .Env.GOVERSION }}
+
+  - id: pawaanpu-hostd
+    main: ./cmd/pawaanpu-hostd
+    binary: pawaanpu-hostd
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+    ldflags:
+      - >-
+        -s -w
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildTime={{.Date}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildCommit={{.Commit}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildGoVersion={{ .Env.GOVERSION }}
+
+  - id: pawaanpu-tunnel
+    main: ./cmd/pawaanpu-tunnel
+    binary: pawaanpu-tunnel
+    dir: integrations/pawaanpu-tunnel
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+    ldflags:
+      - >-
+        -s -w
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildTime={{.Date}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildCommit={{.Commit}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildGoVersion={{ .Env.GOVERSION }}
+
+  - id: pawaanpu-events
+    main: ./cmd/pawaanpu-events
+    binary: pawaanpu-events
+    dir: integrations/pawaanpu-events
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+
+    ldflags:
+      - >-
+        -s -w
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildTime={{.Date}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildCommit={{.Commit}}
+        -X github.com/MottainaiCI/mottainai-pawaanpu/internal/version.BuildGoVersion={{ .Env.GOVERSION }}
+
+archives:
+  - id: mottainai-pawaanpu
+    builds:
+      - mottainai-pawaanpu
+    format: binary
+    name_template: mottainai-pawaanpu-{{ .Tag }}-{{ .Os }}-{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}
+
+  - id: pawaanpuctl
+    builds:
+      - pawaanpuctl
+    format: binary
+    name_template: pawaanpuctl-{{ .Tag }}-{{ .Os }}-{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}
+
+  - id: pawaanpu-gateway
+    builds:
+      - pawaanpu-gateway
+    format: binary
+    name_template: pawaanpu-gateway-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
+
+  - id: pawaanpu-mcp
+    builds:
+      - pawaanpu-mcp
+    format: binary
+    name_template: pawaanpu-mcp-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
+
+  - id: pawaanpu-relay
+    builds:
+      - pawaanpu-relay
+    format: binary
+    name_template: pawaanpu-relay-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
+
+  - id: pawaanpu-hostd
+    builds:
+      - pawaanpu-hostd
+    format: binary
+    name_template: pawaanpu-hostd-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
+
+  - id: pawaanpu-tunnel
+    builds:
+      - pawaanpu-tunnel
+    format: binary
+    name_template: pawaanpu-tunnel-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
+
+  - id: pawaanpu-events
+    builds:
+      - pawaanpu-events
+    format: binary
+    name_template: pawaanpu-events-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
+
+source:
+  enabled: true
+  name_template: '{{ .ProjectName }}-{{ .Tag }}-source'
+checksum:
+  name_template: '{{ .ProjectName }}-{{ .Tag }}-checksums.txt'
+snapshot:
+  name_template: "{{ .Tag }}-next"
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - '^docs:'
+      - '^tests:'
+      - '^make:'
+      - '^contrib'
