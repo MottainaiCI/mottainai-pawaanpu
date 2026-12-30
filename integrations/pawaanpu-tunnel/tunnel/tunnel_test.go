@@ -411,6 +411,10 @@ func sshd(t *testing.T, authorized string) (address, hostKey string) {
 			return embedded(t, authorized)
 		}
 	}
+	// Debian and Ubuntu have it only when their service is active.
+	if os.Mkdir("/run/sshd", 0755) == nil {
+		t.Cleanup(func() { os.Remove("/run/sshd") })
+	}
 	dir, err := os.MkdirTemp("", "pwsshd")
 	Must(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
