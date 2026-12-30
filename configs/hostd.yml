@@ -1,0 +1,122 @@
+# Example configuration of pawaanpu-hostd.
+
+# Listeners for the clients, like those of pawaanpu-relay: the name requested
+# with the TLS (SNI) is the id of the guest.
+public:
+  address: 0.0.0.0
+  ports: {control: 8443, data: 8444, events: 8445}
+  domain: host1.example.org
+  max_connections: 1024
+  max_connections_per_runtime: 64
+
+# The certificate of the runtime must have the id of the guest as name. A
+# container with a unix socket needs transports.unix.tls_profile.
+guests:
+  - id: vm-1
+    labels: {provider: libvirt}
+    endpoint: {transport: vsock, cid: 105}
+  - id: ct-1
+    labels: {provider: incus}
+    endpoint: {transport: unix, directory: /srv/ct-1/run/mottainai-pawaanpu}
+
+# Command that writes the JSON list of the other guests:
+# [{"id": "vm-2", "labels": {}, "state": "running", "endpoint": {"transport": "vsock", "cid": 106}}]
+# state is optional: running, stopped or paused.
+# See integrations/examples/discovery.
+discovery:
+  command: []
+  interval: 30s
+  timeout: 20s
+health_interval: 15s
+
+# Scripts that control the guests, optional. Every script receives the id of the
+# guest as argument and the variables PAWAANPU_ACTION, PAWAANPU_USER and
+# PAWAANPU_GUEST{,_STATE,_CID,_LABELS}. The same script can be used for all the
+# actions: see integrations/examples/hooks. They need manage. The variable
+# PAWAANPU_CONFIG is the path of this file.
+hooks: {}
+#  start: /etc/mottainai-pawaanpu/hooks/vm.sh
+#  stop: /etc/mottainai-pawaanpu/hooks/vm.sh
+#  reboot: /etc/mottainai-pawaanpu/hooks/vm.sh
+#  pause: /etc/mottainai-pawaanpu/hooks/vm.sh
+#  resume: /etc/mottainai-pawaanpu/hooks/vm.sh
+#  timeout: 2m
+
+# Machines that the clients can create and destroy, optional. The clients select
+# only the name. type is the hypervisor: only qemu is available, with its options
+# in the section qemu. They need manage.
+flavors: {}
+#  small:
+#    type: qemu
+#    description: Alpine Linux without network
+#    labels: {os: alpine}
+#    qemu:
+#      image: /var/lib/pawaanpu-hostd/images/pawaanpu.qcow2    # Never modified.
+#      format: qcow2          # or raw
+#      disk: 20G              # Default: the size of the image.
+#      cpus: 2
+#      memory: 2048           # MiB
+#      arch: amd64            # Default that of the host, the others are emulated.
+#      accel: auto            # auto, kvm or tcg
+#      transport: vsock       # or tcp, on the loopback of the host
+#      network: none          # or user: also the networks of the host are reachable.
+#      firmware: ""           # Mandatory for arm64.
+#      boot_timeout: 2m
+#      # Added to those generated. {name}: name of the machine, {dir}: directory
+#      # of its files. They have the permissions of hostd.
+#      args: [-smbios, "type=1,product={name}"]
+# Limits of the machines. The temporary ones end with hostd. The persistent ones
+# (see persistent in manage.access) are shut down with hostd and started again
+# with it: their disk is a complete copy of the image.
+vms: {}
+#  enabled: true  # false: the flavors are ignored and only the hooks remain.
+#  state_dir: /var/lib/pawaanpu-hostd/vms
+#  max: 4
+#  max_per_user: 2
+#  ttl: 1h        # Default duration.
+#  max_ttl: 8h    # Also of a renewal.
+#  max_persistent: 4            # Also those stopped are counted.
+#  max_persistent_per_user: 2
+#  stop_timeout: 1m             # Then a persistent machine is interrupted.
+
+# Events of the machines (vm.*, guest.*) and guests in drain, only with manage.
+#state_dir: /var/lib/pawaanpu-hostd
+events: {}
+#  max_size: 8388608   # Bytes on the disk, then the oldest are removed.
+
+# Listener that executes the hooks, always with a client certificate (pawaanpuctl
+# guest). The first rule that matches user and guest is used; without a rule the
+# guest isn't visible.
+manage:
+  address: ""
+#  address: 0.0.0.0:8446
+#  cert: /etc/mottainai-pawaanpu/tls/host1.crt
+#  key: /etc/mottainai-pawaanpu/tls/host1.key
+#  client_ca: /etc/mottainai-pawaanpu/tls/ca.crt
+#  delegation_ca: ""   # Of pawaanpu-mcp http: its users are delegated:<name>.
+#  access:
+#    - users: [alice]
+#      guests: ["vm-*"]
+#      # start, stop, reboot, pause, resume, drain, undrain or "*" for all of
+#      # them. drain with the reboot needs also reboot. destroy and events must
+#      # be always explicit.
+#      actions: [start, stop, reboot, drain, undrain]
+#    - users: [alice, "delegated:*"]
+#      flavors: [small]                   # That can be created.
+#    - users: [operator]                  # Complete names, without wildcards.
+#      persistent: [small]                # Without expiration.
+#    - users: [auditor]
+#      guests: ["*"]
+#      actions: [events]                  # All the events of the guests.
+#    - users: [admin]
+#      guests: ["*"]
+#      actions: ["*", destroy]            # Also of the machines of the others.
+
+status: 127.0.0.1:9465
+announce:
+  url: ""
+  cert: /etc/mottainai-pawaanpu/tls/host1.crt
+  key: /etc/mottainai-pawaanpu/tls/host1.key
+  ca: /etc/mottainai-pawaanpu/tls/ca.crt
+  host: host1.example.org
+  interval: 20s

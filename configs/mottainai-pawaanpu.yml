@@ -1,0 +1,280 @@
+# Example configuration of Mottainai Pawaanpu with the default values.
+# Every option is available also as a variable: agent.name is
+# MOTTAINAI_PAWAANPU_AGENT__NAME.
+# 
+agent:
+    name: mottainai-pawaanpu
+    state_dir: /var/lib/mottainai-pawaanpu
+    runtime_dir: /run/mottainai-pawaanpu
+    # restart or exit (stop the daemon) if a listener fails.
+    listener_recovery: restart
+    shutdown_timeout: 20s
+transports:
+    # access.allowed: identities admitted (vsock and tcp: common names, empty for
+    # all the certificates of client_ca; unix: uids, empty for root and the user
+    # of the daemon). access.admins: clients that access to all the resources.
+    # access.policy: operations permitted (see policies), empty for all.
+    # access.identities: policy of a client, as {name: alice, policy: build}.
+    # access.delegated_policy: for the certificates signed by delegation_ca.
+    # access.isolation, access.delegated_isolation: isolation profile of the new
+    # workspaces (see isolation_profiles), also for a client of the identities.
+    # access.isolation_allowed: the other profiles that a client can request.
+    vsock:
+        enabled: true
+        ports:
+            control: 5000
+            data: 5001
+            events: 5002
+        tls_profile: default-mtls
+        access:
+            allowed: []
+            admins: []
+            max_connections: 64
+            policy: ""
+            delegated_policy: ""
+            isolation: ""
+            delegated_isolation: ""
+            isolation_allowed: []
+            identities: []
+    tcp:
+        enabled: false
+        bind_address: 0.0.0.0
+        ports:
+            control: 8443
+            data: 8444
+            events: 8445
+        tls_profile: default-mtls
+        access:
+            allowed: []
+            admins: []
+            max_connections: 64
+            policy: ""
+            delegated_policy: ""
+            isolation: ""
+            delegated_isolation: ""
+            isolation_allowed: []
+            identities: []
+    unix:
+        enabled: true
+        directory: /run/mottainai-pawaanpu
+        sockets:
+            control: control.sock
+            data: data.sock
+            events: events.sock
+        mode: "0660"
+        owner: ""
+        # Use the mutual TLS instead of the credentials of the process.
+        tls_profile: ""
+        access:
+            allowed: []
+            admins:
+                - "0"
+            max_connections: 64
+            policy: ""
+            delegated_policy: ""
+            isolation: ""
+            delegated_isolation: ""
+            isolation_allowed: []
+            identities: []
+# Additional listeners, i.e. one for every integration. Each one has the three
+# planes, its addresses, TLS profile and access rules. Example:
+#   listeners:
+#     - name: gateway
+#       transport: tcp                # vsock, tcp or unix
+#       bind_address: 10.0.0.5
+#       ports: {control: 9443, data: 9444, events: 9445}
+#       tls_profile: default-mtls
+#       access: {allowed: ["delegated:*"], delegated_policy: build, max_connections: 16}
+#     - name: partner
+#       transport: tcp
+#       ports: {control: 10443, data: 10444, events: 10445}
+#       tls_profile: partner          # With the CA of the partner...
+#       namespace: partner            # ...so its names are separated.
+#       access: {policy: viewer}
+#     - name: ci
+#       transport: unix
+#       directory: /run/pawaanpu-ci
+#       owner: root:ci
+#       access: {allowed: ["1001"], policy: build}
+listeners: []
+# The common name of the client certificate is the identity of the client:
+# the mutual authentication is mandatory.
+tls_profiles:
+    default-mtls:
+        mutual_auth: true
+        cert: /etc/mottainai-pawaanpu/tls/server.crt
+        key: /etc/mottainai-pawaanpu/tls/server.key
+        client_ca: /etc/mottainai-pawaanpu/tls/ca.crt
+        # CA of the certificates created by a gateway for its users.
+        delegation_ca: ""
+sessions:
+    default_ttl: 1h0m0s
+    authorization_ttl: 5m0s
+    max_sessions: 32
+planes:
+    control:
+        max_concurrent_requests: 64
+        # Additional capacity for cancellations and health.
+        reserved_requests: 16
+        max_waiters: 256
+        max_wait: 10m0s
+        max_request_size: 4MiB
+        default_timeout: 30s
+    data:
+        max_concurrent_transfers: 4
+        chunk_size: 256KiB
+        max_buffer_per_transfer: 4MiB
+        # Bytes for second, 0: unlimited.
+        bandwidth_limit: "0"
+        idle_timeout: 5m0s
+        max_duration: 6h0m0s
+        compression: zstd
+        archive_backend: tar-formers
+    events:
+        max_subscribers: 32
+        max_terminal_sessions: 16
+        queue_size: 4096
+        replay_enabled: true
+        heartbeat_interval: 15s
+        log_bandwidth_limit: "0"
+        # gap (report the events lost) or disconnect.
+        slow_consumer: gap
+transfers:
+    max_compressed_size: 8GiB
+    max_extracted_size: 32GiB
+    max_file_size: 16GiB
+    max_entries: 1000000
+    max_staging_size: 64GiB
+    retention: 1h0m0s
+logging:
+    level: info
+    format: json
+    # File of the logs, empty: standard output. With SIGHUP it is opened again,
+    # with that of the audit log (see contrib/logrotate).
+    file: ""
+    # File of the audit log (JSON lines), empty: disabled.
+    audit: ""
+    execution:
+        retention: 24h0m0s
+        max_size_per_execution: 256MiB
+        max_total_size: 4GiB
+        # false: under runtime_dir.
+        spool_to_disk: true
+        # drop_oldest, drop_newest or terminate (the execution).
+        limit_policy: drop_oldest
+execution:
+    max_concurrent: 16
+    allow_root: false
+    # User of the processes (user[:group]), if the daemon is executed by root.
+    # All the executions share it: see the security section of the README.
+    user: mottainai-pawaanpu
+    grace_period: 10s
+    max_duration: 0s
+    # terminate or keep the executions at the end of the session.
+    on_session_end: terminate
+    path: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    # Directory under /sys/fs/cgroup (v2), required by the limits below.
+    cgroup_parent: ""
+    memory_limit: "0"
+    cpu_limit_millis: 0
+    pids_limit: 0
+    # Users of the isolated workspaces, one for each. The range must not be used
+    # by other accounts (see also /etc/subuid).
+    isolation_uid_start: 1900000000
+    isolation_uid_count: 65536
+    # Max workspaces with a rootfs. Each one has other 65536 users.
+    isolation_rootfs_max: 1024
+secrets:
+    backend: tmpfs
+    default_ttl: 30m0s
+    max_size: 1MiB
+    max_secrets: 256
+    cleanup_on_exit: true
+# Metrics for Prometheus. An address not local requires tls_profile.
+metrics:
+    enabled: false
+    address: 127.0.0.1:9464
+    tls_profile: ""
+# Traces with OTLP over gRPC (host:port), empty: disabled.
+tracing:
+    endpoint: ""
+    insecure: false
+    sample_ratio: 1
+# Operations permitted to the clients, i.e.:
+#   policies:
+#     build:
+#       allow: [workspace.*, execution.*, archive.*, filesystem.*]
+#       deny: [execution.attach]
+policies: {}
+# Isolation of the workspaces: files, processes, user, network and limits. The
+# profile is selected by access.isolation, access.delegated_isolation or
+# access.identities of the listener where the workspace is created, and it
+# doesn't change after. Without a profile the executions share the user, the
+# files and the network of the machine. Example:
+#   isolation_profiles:
+#     build:
+#       mode: workspace               # none: only the limits
+#       network: proxy                # none (default), proxy, host or netns:<name>
+#       proxy:
+#         allow: [proxy.golang.org, "*.debian.org"]
+#         allow_private: ["registry.lan:5000"]
+#     ai:
+#       network: "netns:ai"           # Prepared with ip netns add ai
+#       read_only: [/srv/toolchain]
+#       writable: [/var/cache/ccache]
+#       limits: {memory: 4GiB, cpu_millis: 2000, pids: 256}  # With cgroup_parent
+#     macaroni-arm64:
+#       network: proxy
+#       proxy: {allow: ["*.macaronios.org"]}
+#       rootfs: /srv/rootfs/macaroni-arm64   # Shared: the changes are of the workspace
+#       root: true                    # Only inside the workspace, to install packages
+#       arch: arm64                   # Default: detected. QEMU is used if needed
+isolation_profiles: {}
+# Other profiles, one for every file <name>.yml with the options of a profile. A
+# file replaces the profile with the same name of isolation_profiles. After a
+# manual change execute: pawaanpuctl isolation reload
+isolation_profiles_dir: /etc/mottainai-pawaanpu/profiles
+# Permit to create, modify, put in drain and remove the profiles with
+# pawaanpuctl isolation. This file isn't modified: the changes are written on
+# isolation_profiles_dir. It's permitted to the admins without a policy, or with
+# the permissions isolation.rootfs, isolation.write and isolation.drain of the
+# policy: the pattern * doesn't contain them. The options access.isolation* are
+# modified only here, with a restart.
+isolation_management: false
+# Previous rootfs maintained for every profile, in addition to that in use, to
+# return to them with: pawaanpuctl isolation rollback. Each one uses its space on
+# state_dir. 0: they are deleted when nobody uses them. A profile can have another
+# number with: pawaanpuctl isolation update <profile> --revisions <n>
+isolation_revisions: 2
+# Proxy of the network of the machine, if it doesn't reach directly Internet. It's
+# used by the profiles with network: proxy for the hosts of allow; those of
+# allow_private are always reached directly. The profiles decide what is permitted
+# before of the request to this proxy. HTTPS_PROXY of the daemon isn't used.
+isolation_proxy:
+    upstream: ""                      # i.e. http://proxy.company.lan:3128
+    # File with user:password, readable only by the user of the daemon. Only the
+    # basic authentication is supported.
+    credentials_file: ""
+    # Hosts of allow reached directly: host[:port], *.domain[:port] or a network
+    # as 203.0.113.0/24. It doesn't permit other hosts.
+    no_proxy: []
+# Scripts executed by the daemon, one at a time, i.e. to create the network
+# namespaces of the profiles (see integrations/examples/network). start: before
+# the profiles are read and the listeners are opened, at every start: a script
+# must admit to be repeated. stop: when the executions are terminated. They are
+# executables of root, not modifiable by others, with start or stop as argument
+# and the variables PAWAANPU_ACTION, PAWAANPU_CONFIG (this file),
+# PAWAANPU_STATE_DIR, PAWAANPU_RUNTIME_DIR and PAWAANPU_NETWORKS (the names of
+# netns:<name> used by the profiles). Example:
+#   hooks:
+#     start:
+#       - path: /usr/local/sbin/pawaanpu-net
+#       - {path: /usr/local/sbin/other, timeout: 5m, on_error: continue}
+#     stop:
+#       - path: /usr/local/sbin/pawaanpu-net
+hooks:
+    # Of every script.
+    timeout: 1m0s
+    # on_error: fail, the daemon doesn't start (default), or continue.
+    start: []
+    stop: []

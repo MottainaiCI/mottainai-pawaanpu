@@ -1,0 +1,71 @@
+# Example configuration of pawaanpu-mcp.
+#
+# pawaanpu-mcp stdio (default) serves only one local client, with the
+# certificate of the section local. pawaanpu-mcp http serves the remote clients
+# with the sections http and delegation.
+
+# Tools available, with * and ?. Empty: all those permitted to the user.
+tools: ["vm_*", "runtime_*", "workspace_*", "exec_*", "file_*", "archive_*", "transfer_*"]
+
+limits:
+  output_bytes: 32768   # Of a file or of a log for every call.
+  write_bytes: 262144
+  items: 200            # Of a list.
+  wait: 50s             # Max duration of exec_wait.
+  requests: 64          # In progress.
+
+runtime_ca: /etc/mottainai-pawaanpu/tls/ca.crt
+runtimes:
+  - id: build-1
+    labels: {os: macaroni}
+    endpoint: {transport: tcp, host: build1.example.org}
+
+# pawaanpu-hostd that can create virtual machines for the users (tools vm_*).
+hosts: []
+#  - name: host1
+#    address: host1.example.org:8446
+#    ca: ""   # Of its certificate, default runtime_ca.
+# By default the AI clients create only temporary machines, and the persistent
+# ones of the user can be used but not removed, stopped or put in drain. With true
+# also the rules of the host must permit it (persistent).
+persistent_vms: false
+
+local:
+  cert: /etc/mottainai-pawaanpu/tls/alice.crt
+  key: /etc/mottainai-pawaanpu/tls/alice.key
+  # The only local directories for archive_upload and archive_fetch.
+  roots: []
+  #  - {name: project, path: /home/alice/project}
+  #  - {name: docs, path: /usr/share/doc, read_only: true}
+
+http:
+  address: 0.0.0.0:9444
+  cert: /etc/mottainai-pawaanpu/tls/mcp.crt
+  key: /etc/mottainai-pawaanpu/tls/mcp.key
+  # Public address, for the OAuth metadata.
+  url: https://mcp.example.org:9444
+  # Like that of the gateway.
+  authentication:
+    client_ca: ""
+    tokens: []
+    oidc:
+      - {issuer: https://sso.example.org/realms/build, audience: https://mcp.example.org:9444/mcp, required_scopes: [pawaanpu]}
+
+# Only for http, see gateway.yml.
+delegation:
+  ca: /etc/mottainai-pawaanpu/tls/delegation-ca.crt
+  key: /etc/mottainai-pawaanpu/tls/delegation-ca.key
+  lifetime: 1h
+# Mandatory for http. With stdio, without rules, the only limits are those of
+# the policy of the runtime.
+access:
+  - users: ["local"]
+    runtimes: ["*"]
+    allow: ["*"]
+  - groups: ["oidc:developers"]
+    runtimes: ["build-*"]
+    allow: ["runtime.read", "workspace.*", "execution.*", "filesystem.*", "archive.*"]
+pool: {max_clients: 256, idle_timeout: 10m}
+
+# pawaanpu-gateway for the archives of the remote clients.
+gateway_url: ""

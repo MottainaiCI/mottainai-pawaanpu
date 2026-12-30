@@ -1,0 +1,71 @@
+# Example configuration of pawaanpu-gateway.
+address: 0.0.0.0:9443
+cert: /etc/mottainai-pawaanpu/tls/gateway.crt
+key: /etc/mottainai-pawaanpu/tls/gateway.key
+
+# At least one method. The names of the users have a prefix: mtls:<common
+# name>, token:<name> and oidc:<claim>. The same for the groups.
+authentication:
+  # CA of the client certificates. The groups are the organizations.
+  client_ca: /etc/mottainai-pawaanpu/tls/ca.crt
+  # Service accounts. The hash is that of: printf %s "$token" | sha256sum
+  tokens: []
+  #  - name: ci
+  #    sha256: 0000000000000000000000000000000000000000000000000000000000000000
+  #    groups: [builders]
+  #    expires: 2027-12-31T00:00:00Z
+  oidc: []
+  #  - issuer: https://sso.example.org/realms/build
+  #    audience: pawaanpu
+  #    username_claim: sub
+  #    groups_claim: groups
+  #    required_scopes: [pawaanpu]
+
+# CA of the certificates of the runtimes.
+runtime_ca: /etc/mottainai-pawaanpu/tls/ca.crt
+
+# Dedicated CA that signs the short-lived certificates of the users. On the
+# runtimes ca.crt is tls_profiles.<name>.delegation_ca, and never client_ca.
+delegation:
+  ca: /etc/mottainai-pawaanpu/tls/delegation-ca.crt
+  key: /etc/mottainai-pawaanpu/tls/delegation-ca.key
+  lifetime: 1h
+
+# Static runtimes. server_name is the name on the certificate, default the id.
+runtimes:
+  - id: build-1
+    labels: {os: macaroni, architecture: amd64}
+    endpoint: {transport: vsock, cid: 105, server_name: mottainai-pawaanpu}
+  - id: build-2
+    endpoint: {transport: tcp, host: build2.example.org}
+
+# Clients (relay and hostd) that can register the runtimes.
+registrars: []
+#  - users: ["mtls:relay-*"]
+#    runtimes: ["edge-*"]
+
+# The first rule that matches user and runtime is used. Without a rule the
+# runtime isn't visible. The operations are those of the policies of the
+# runtime, that are always verified too.
+access:
+  - groups: ["oidc:builders", "token:builders"]
+    runtimes: ["build-*"]
+    allow: ["*"]
+    deny: ["runtime.logs"]
+  - users: ["mtls:monitor"]
+    runtimes: ["*"]
+    allow: ["runtime.read"]
+
+pool:
+  max_clients: 256
+  idle_timeout: 10m
+
+# Independent limits for every plane.
+limits:
+  control: 256
+  data: 32
+  events: 256
+  user_data: 8
+  user_events: 32
+  transfers: 1000
+  idle_timeout: 1m

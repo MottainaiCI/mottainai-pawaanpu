@@ -1,0 +1,54 @@
+# Example configuration of pawaanpu-events. {runtime} of the topics is also the
+# name of a host.
+runtime_ca: /etc/mottainai-pawaanpu/tls/ca.crt
+# Client certificate. It receives only the events of its resources, unless it's
+# on access.admins of the runtime; with a policy it needs only events.subscribe.
+cert: /etc/mottainai-pawaanpu/tls/events.crt
+key: /etc/mottainai-pawaanpu/tls/events.key
+runtimes:
+  - id: build-1
+    endpoint: {transport: tcp, host: build1.example.org}
+# Hosts with pawaanpu-hostd, for the events of the virtual machines (vm.*,
+# guest.*). The certificate receives those of its machines, or of all the guests
+# on which it has the action events. ca: default runtime_ca.
+hosts: []
+#  - name: host1
+#    address: host1.example.org:8446
+
+# Position of every sink: after a restart the events continue from it.
+state_dir: /var/lib/pawaanpu-events
+status: 127.0.0.1:9467
+
+# The credentials are always on files. The addresses not local need TLS.
+#  (urls, topic, username, password_file, token_file, ca, cert, key)
+sinks:
+  - name: ci
+    type: webhook
+    url: https://ci.example.org/hooks/pawaanpu
+    secret_file: /etc/mottainai-pawaanpu/webhook.secret   # At least 24 bytes.
+    types: ["execution.*"]
+    min_severity: info
+    queue: 256         # When it's full the events remain on the runtime.
+    max_attempts: 0    # 0: until it's delivered.
+    min_backoff: 1s
+    max_backoff: 1m
+  - name: collector
+    type: otlp
+    url: https://otel.example.org:4318/v1/logs
+    token_file: /etc/mottainai-pawaanpu/otel.token
+  - name: nats
+    type: nats
+    url: tls://nats.example.org:4222
+    topic: pawaanpu.{runtime}.{type}
+    jetstream: true
+  - name: mqtt
+    type: mqtt
+    url: ssl://mqtt.example.org:8883
+    topic: pawaanpu/{runtime}/{type}
+    username: pawaanpu
+    password_file: /etc/mottainai-pawaanpu/mqtt.password
+  - name: kafka
+    type: kafka
+    urls: [kafka1.example.org:9093, kafka2.example.org:9093]
+    topic: pawaanpu-events
+    ca: /etc/mottainai-pawaanpu/tls/kafka-ca.crt

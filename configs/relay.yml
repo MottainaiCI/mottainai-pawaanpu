@@ -1,0 +1,35 @@
+# Example configuration of pawaanpu-relay.
+
+# Server for the runtimes, that connect with: pawaanpu-tunnel reverse
+ssh:
+  address: 0.0.0.0:2222
+  host_key: /etc/mottainai-pawaanpu/relay/ssh_host_ed25519_key
+  max_connections: 1024
+
+# Listeners for the clients. The name requested with the TLS (SNI) selects the
+# runtime: it must be the id, optionally followed by the domain. The TLS isn't
+# terminated here.
+public:
+  address: 0.0.0.0
+  ports: {control: 8443, data: 8444, events: 8445}
+  domain: relay.example.org
+  max_connections: 1024
+  max_connections_per_runtime: 64
+
+# Every key is of only one runtime.
+runtimes:
+  - id: edge-1
+    keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f edge-1"]
+    labels: {location: datacenter-01}
+
+# State as JSON (GET /status), only on a local address. Empty: disabled.
+status: 127.0.0.1:9466
+
+# Registration of the connected runtimes on a gateway. Empty url: disabled.
+announce:
+  url: ""
+  cert: /etc/mottainai-pawaanpu/tls/relay-1.crt
+  key: /etc/mottainai-pawaanpu/tls/relay-1.key
+  ca: /etc/mottainai-pawaanpu/tls/ca.crt
+  host: relay.example.org
+  interval: 20s
