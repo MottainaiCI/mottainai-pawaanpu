@@ -1,0 +1,42 @@
+#!/sbin/openrc-run
+# Copyright 2026 Mottainai
+# Distributed under the terms of the GNU General Public License v3
+#
+# Mottainai Pawaanpu. The options are in /etc/conf.d/mottainai-pawaanpu.
+
+: "${PAWAANPU_CONFIG:=/etc/mottainai-pawaanpu/config.yml}"
+: "${PAWAANPU_ENV_FILE:=/etc/mottainai-pawaanpu/environment}"
+: "${PAWAANPU_LOGDIR:=/var/log/mottainai}"
+
+description="Mottainai Pawaanpu"
+command="/usr/bin/mottainai-pawaanpu"
+command_args="daemon --config ${PAWAANPU_CONFIG}"
+# The daemon is executed by root to start the processes with another user.
+supervisor="supervise-daemon"
+respawn_delay=3
+# Time to terminate the executions.
+retry="TERM/60/KILL/5"
+pidfile="/run/${RC_SVCNAME}.pid"
+output_log="${PAWAANPU_LOGDIR}/${RC_SVCNAME}.log"
+error_log="${PAWAANPU_LOGDIR}/${RC_SVCNAME}.log"
+rc_ulimit="-n 65536"
+
+depend() {
+	need localmount
+	use net dns logger
+	after nftables
+}
+
+start_pre() {
+	checkpath -d -m 0755 "${PAWAANPU_LOGDIR}"
+	if [ -r "${PAWAANPU_ENV_FILE}" ] ; then
+		set -a
+		. "${PAWAANPU_ENV_FILE}"
+		set +a
+	fi
+	if [ "${PAWAANPU_PROVISION}" = "yes" ] ; then
+		modprobe -q qemu_fw_cfg
+		"${command}" provision || return 1
+	fi
+	"${command}" print --config "${PAWAANPU_CONFIG}" >/dev/null
+}

@@ -1,0 +1,13 @@
+# Options of /etc/init.d/mottainai-pawaanpu
+
+# Configuration file.
+#PAWAANPU_CONFIG="/etc/mottainai-pawaanpu/config.yml"
+
+# File with the environment of the daemon (MOTTAINAI_PAWAANPU_* variables).
+#PAWAANPU_ENV_FILE="/etc/mottainai-pawaanpu/environment"
+
+#PAWAANPU_LOGDIR="/var/log/mottainai"
+
+# Set to yes in the images of the disposable virtual machines: the certificates
+# are those supplied by the host through the fw_cfg device of QEMU.
+#PAWAANPU_PROVISION="yes"

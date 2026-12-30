@@ -1,0 +1,25 @@
+[Unit]
+Description=Mottainai Pawaanpu
+Wants=network-online.target
+# The hooks could load rules of nftables, deleted by the start of its service.
+After=network-online.target nftables.service
+
+[Service]
+# Optional environment (MOTTAINAI_PAWAANPU_* variables).
+EnvironmentFile=-/etc/mottainai-pawaanpu/environment
+ExecStart=/usr/bin/mottainai-pawaanpu daemon
+# The daemon is executed by root to start the processes with another user.
+# A sandbox defined here (i.e. ProtectSystem) is applied also to them.
+Restart=always
+RestartSec=3
+LimitNOFILE=65536
+# The daemon terminates the executions; the remaining processes are killed.
+KillMode=mixed
+TimeoutStopSec=60
+# To use the limits of the executions, with systemd >= 254:
+#   execution.cgroup_parent: /sys/fs/cgroup/system.slice/mottainai-pawaanpu.service/executions
+Delegate=yes
+DelegateSubgroup=daemon
+
+[Install]
+WantedBy=multi-user.target

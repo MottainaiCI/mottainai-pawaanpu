@@ -1,0 +1,25 @@
+# Rotation of the logs of pawaanpu-events, to copy to /etc/logrotate.d/pawaanpu-events.
+# It requires the option --log-file.
+# On SIGHUP the daemon opens the file again: without a log file it does nothing.
+/var/log/mottainai/pawaanpu-events.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 mottainai-pawaanpu mottainai-pawaanpu
+    postrotate
+        pkill -HUP -f '^(/usr/bin/)?pawaanpu-events( |$)' || true
+    endscript
+}
+
+# Output saved by OpenRC: the file is held by the supervisor.
+/var/log/mottainai/pawaanpu-events.out.log {
+    weekly
+    rotate 4
+    compress
+    missingok
+    notifempty
+    copytruncate
+}

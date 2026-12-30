@@ -1,0 +1,15 @@
+# Rotation of the logs of pawaanpu-tunnel, to copy to /etc/logrotate.d/pawaanpu-tunnel.
+# It requires the option --log-file.
+# On SIGHUP the daemon opens the file again: without a log file it does nothing.
+/var/log/mottainai/pawaanpu-tunnel.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0640 mottainai-pawaanpu mottainai-pawaanpu
+    postrotate
+        pkill -HUP -f '^(/usr/bin/)?pawaanpu-tunnel( |$)' || true
+    endscript
+}

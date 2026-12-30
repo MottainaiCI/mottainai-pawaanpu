@@ -1,0 +1,13 @@
+# Options of /etc/init.d/pawaanpu-tunnel
+
+# Name of the remote and options of pawaanpu-tunnel reverse.
+#PAWAANPU_ARGS="relay"
+
+# Key of the remotes config.yml, if it's encrypted.
+#PAWAANPU_SSHC_KEY=""
+
+# Directory with config.yml and known_hosts.
+#PAWAANPU_SSHDIR="/etc/mottainai-pawaanpu/ssh"
+
+#PAWAANPU_USER="mottainai-pawaanpu"
+#PAWAANPU_LOGDIR="/var/log/mottainai"

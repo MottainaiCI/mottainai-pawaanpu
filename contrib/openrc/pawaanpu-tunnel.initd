@@ -1,0 +1,34 @@
+#!/sbin/openrc-run
+# Copyright 2026 Mottainai
+# Distributed under the terms of the GNU General Public License v3
+#
+# Publish the local runtime on a pawaanpu-relay. The options are in
+# /etc/conf.d/pawaanpu-tunnel.
+
+: "${PAWAANPU_USER:=mottainai-pawaanpu}"
+: "${PAWAANPU_LOGDIR:=/var/log/mottainai}"
+: "${PAWAANPU_SSHDIR:=/etc/mottainai-pawaanpu/ssh}"
+
+description="Mottainai Pawaanpu reverse tunnel"
+command="/usr/bin/pawaanpu-tunnel"
+command_args="reverse --remotes-confdir ${PAWAANPU_SSHDIR} --known-hosts ${PAWAANPU_SSHDIR}/known_hosts --log-file ${PAWAANPU_LOGDIR}/${RC_SVCNAME}.log ${PAWAANPU_ARGS}"
+command_user="${PAWAANPU_USER}"
+supervisor="supervise-daemon"
+respawn_delay=3
+pidfile="/run/${RC_SVCNAME}.pid"
+# Messages before the opening of the log and of the runtime of Go.
+output_log="${PAWAANPU_LOGDIR}/${RC_SVCNAME}.out.log"
+error_log="${PAWAANPU_LOGDIR}/${RC_SVCNAME}.out.log"
+
+depend() {
+	need net localmount
+	use dns logger
+	after mottainai-pawaanpu
+}
+
+start_pre() {
+	checkpath -d -m 0755 "${PAWAANPU_LOGDIR}"
+	checkpath -f -m 0640 -o "${PAWAANPU_USER}" "${output_log}" "${PAWAANPU_LOGDIR}/${RC_SVCNAME}.log"
+	# Key of the remotes config.yml, if it's encrypted.
+	[ -z "${PAWAANPU_SSHC_KEY}" ] || export PAWAANPU_SSHC_KEY
+}

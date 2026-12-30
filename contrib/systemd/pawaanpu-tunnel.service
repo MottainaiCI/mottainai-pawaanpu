@@ -1,0 +1,24 @@
+# Publish the local runtime on a pawaanpu-relay.
+[Unit]
+Description=Mottainai Pawaanpu reverse tunnel
+Wants=network-online.target
+After=network-online.target mottainai-pawaanpu.service
+
+[Service]
+# PAWAANPU_ARGS: name of the remote and options.
+# PAWAANPU_SSHC_KEY: key of the remotes config.yml, if it's encrypted.
+EnvironmentFile=-/etc/mottainai-pawaanpu/tunnel.env
+ExecStart=/usr/bin/pawaanpu-tunnel reverse --remotes-confdir /etc/mottainai-pawaanpu/ssh \
+    --known-hosts /etc/mottainai-pawaanpu/ssh/known_hosts $PAWAANPU_ARGS
+User=mottainai-pawaanpu
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

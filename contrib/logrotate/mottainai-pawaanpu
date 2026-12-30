@@ -1,0 +1,26 @@
+# Rotation of the logs of mottainai-pawaanpu, to copy to /etc/logrotate.d/mottainai-pawaanpu.
+# It requires the options logging.file and/or logging.audit.
+# On SIGHUP the daemon opens the file again: without a log file it does nothing.
+/var/log/mottainai-pawaanpu/node.log /var/log/mottainai-pawaanpu/audit.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    sharedscripts
+    create 0600 root root
+    postrotate
+        pkill -HUP -f '^/usr/bin/mottainai-pawaanpu daemon' || true
+    endscript
+}
+
+# Output saved by OpenRC: the file is held by the supervisor.
+/var/log/mottainai/mottainai-pawaanpu.log {
+    weekly
+    rotate 4
+    compress
+    missingok
+    notifempty
+    copytruncate
+}

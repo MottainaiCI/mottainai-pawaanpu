@@ -1,0 +1,40 @@
+#!/sbin/openrc-run
+# Copyright 2026 Mottainai
+# Distributed under the terms of the GNU General Public License v3
+#
+# Optional components of Mottainai Pawaanpu. It's installed with the name of the
+# component: pawaanpu-gateway, pawaanpu-relay, pawaanpu-hostd, pawaanpu-events or
+# pawaanpu-mcp. Options in /etc/conf.d/<name>:
+#   PAWAANPU_CONFIG, PAWAANPU_USER, PAWAANPU_LOGDIR
+#   PAWAANPU_ARGS (http for pawaanpu-mcp)
+
+: "${PAWAANPU_COMPONENT:=${RC_SVCNAME#pawaanpu-}}"
+: "${PAWAANPU_CONFIG:=/etc/mottainai-pawaanpu/${PAWAANPU_COMPONENT}.yml}"
+: "${PAWAANPU_USER:=mottainai-pawaanpu}"
+: "${PAWAANPU_LOGDIR:=/var/log/mottainai}"
+[ "${PAWAANPU_COMPONENT}" = "mcp" ] && : "${PAWAANPU_ARGS:=http}"
+
+description="Mottainai Pawaanpu ${PAWAANPU_COMPONENT}"
+command="/usr/bin/pawaanpu-${PAWAANPU_COMPONENT}"
+command_args="${PAWAANPU_ARGS} -c ${PAWAANPU_CONFIG} --log-file ${PAWAANPU_LOGDIR}/${RC_SVCNAME}.log"
+command_user="${PAWAANPU_USER}"
+supervisor="supervise-daemon"
+respawn_delay=3
+# More than vms.stop_timeout of hostd (1m).
+retry="TERM/90/KILL/5"
+pidfile="/run/${RC_SVCNAME}.pid"
+# Messages before the opening of the log and of the runtime of Go.
+output_log="${PAWAANPU_LOGDIR}/${RC_SVCNAME}.out.log"
+error_log="${PAWAANPU_LOGDIR}/${RC_SVCNAME}.out.log"
+rc_ulimit="-n 65536"
+
+depend() {
+	need net localmount
+	use dns logger
+}
+
+start_pre() {
+	checkpath -d -m 0755 "${PAWAANPU_LOGDIR}"
+	checkpath -f -m 0640 -o "${PAWAANPU_USER}" "${output_log}" "${PAWAANPU_LOGDIR}/${RC_SVCNAME}.log"
+	checkpath -d -m 0700 -o "${PAWAANPU_USER}" "/var/lib/${RC_SVCNAME}"
+}

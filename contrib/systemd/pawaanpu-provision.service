@@ -1,0 +1,15 @@
+# Only for the images of the disposable virtual machines: it installs the
+# certificates supplied by the host through the fw_cfg device of QEMU.
+[Unit]
+Description=Certificates of Mottainai Pawaanpu from the host
+Before=mottainai-pawaanpu.service
+ConditionVirtualization=vm
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/sbin/modprobe -q qemu_fw_cfg
+ExecStart=/usr/bin/mottainai-pawaanpu provision
+
+[Install]
+RequiredBy=mottainai-pawaanpu.service
