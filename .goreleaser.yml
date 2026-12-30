@@ -1,3 +1,5 @@
+version: 2
+
 builds:
   - id: mottainai-pawaanpu
     main: ./cmd/mottainai-pawaanpu
@@ -157,51 +159,51 @@ builds:
 
 archives:
   - id: mottainai-pawaanpu
-    builds:
+    ids:
       - mottainai-pawaanpu
-    format: binary
+    formats: [binary]
     name_template: mottainai-pawaanpu-{{ .Tag }}-{{ .Os }}-{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}
 
   - id: pawaanpuctl
-    builds:
+    ids:
       - pawaanpuctl
-    format: binary
+    formats: [binary]
     name_template: pawaanpuctl-{{ .Tag }}-{{ .Os }}-{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}
 
   - id: pawaanpu-gateway
-    builds:
+    ids:
       - pawaanpu-gateway
-    format: binary
+    formats: [binary]
     name_template: pawaanpu-gateway-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
 
   - id: pawaanpu-mcp
-    builds:
+    ids:
       - pawaanpu-mcp
-    format: binary
+    formats: [binary]
     name_template: pawaanpu-mcp-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
 
   - id: pawaanpu-relay
-    builds:
+    ids:
       - pawaanpu-relay
-    format: binary
+    formats: [binary]
     name_template: pawaanpu-relay-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
 
   - id: pawaanpu-hostd
-    builds:
+    ids:
       - pawaanpu-hostd
-    format: binary
+    formats: [binary]
     name_template: pawaanpu-hostd-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
 
   - id: pawaanpu-tunnel
-    builds:
+    ids:
       - pawaanpu-tunnel
-    format: binary
+    formats: [binary]
     name_template: pawaanpu-tunnel-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
 
   - id: pawaanpu-events
-    builds:
+    ids:
       - pawaanpu-events
-    format: binary
+    formats: [binary]
     name_template: pawaanpu-events-{{ .Tag }}-{{ .Os }}-{{ .Arch }}
 
 source:
@@ -210,7 +212,7 @@ source:
 checksum:
   name_template: '{{ .ProjectName }}-{{ .Tag }}-checksums.txt'
 snapshot:
-  name_template: "{{ .Tag }}-next"
+  version_template: "{{ .Tag }}-next"
 changelog:
   sort: asc
   filters:
