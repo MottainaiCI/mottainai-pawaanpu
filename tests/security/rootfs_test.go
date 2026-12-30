@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -74,6 +75,11 @@ func systemRootfs(t *testing.T) string {
 		Must(t, os.MkdirAll(filepath.Dir(target), 0755))
 		Must(t, os.WriteFile(target, data, 0755))
 	}
+	type program struct {
+		name string
+		info os.FileInfo
+	}
+	var installed []program
 	for _, p := range []string{"sh", "id", "cat", "chown", "chmod", "ls", "mkdir", "rm", "stat", "touch", "ln", "mknod", "readlink", "sleep", "mount", "unshare", "chroot"} {
 		// Not that of the PATH, that could be a script.
 		source := ""
@@ -89,7 +95,18 @@ func systemRootfs(t *testing.T) string {
 				install(m[1], m[1])
 			}
 		}
+		// The programs of coreutils could be a single big file with many hard links.
+		// id has its own copy: its mode is changed by the tests.
+		info, err := os.Stat(source)
+		Must(t, err)
+		if i := slices.IndexFunc(installed, func(x program) bool { return os.SameFile(x.info, info) }); i >= 0 {
+			Must(t, os.Link(filepath.Join(dir, "bin", installed[i].name), filepath.Join(dir, "bin", p)))
+			continue
+		}
 		install(source, "bin/"+p)
+		if p != "id" {
+			installed = append(installed, program{p, info})
+		}
 	}
 	return dir
 }
