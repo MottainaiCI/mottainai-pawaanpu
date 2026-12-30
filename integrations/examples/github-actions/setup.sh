@@ -14,9 +14,11 @@ cd /run/seed
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
 apt-get install -qy build-essential git curl jq unzip zip
-# The kernel of the cloud images doesn't contain qemu_fw_cfg, that supplies the certificates.
-apt-get install -qy linux-modules-extra-$(uname -r)
-modprobe qemu_fw_cfg
+# qemu_fw_cfg supplies the certificates. In Ubuntu 24.04 it's in another package.
+modprobe qemu_fw_cfg || {
+	apt-get install -qy linux-modules-extra-$(uname -r)
+	modprobe qemu_fw_cfg
+}
 apt-get clean
 tar -xJf node.tar.xz -C /usr/local --strip-components 1 --no-same-owner --exclude='*.md' --exclude=LICENSE
 tar -xzf act.tar.gz -C /usr/local/bin --no-same-owner act
@@ -28,7 +30,7 @@ chmod 440 /etc/sudoers.d/runner
 # The first start of act asks for the image to use, without this file.
 install -d -o runner -g runner /home/runner/.config /home/runner/.config/act
 echo '-P ubuntu-latest=-self-hosted' > /home/runner/.config/act/actrc
-echo '-P ubuntu-24.04=-self-hosted' >> /home/runner/.config/act/actrc
+echo '-P ubuntu-26.04=-self-hosted' >> /home/runner/.config/act/actrc
 
 # Pawaanpu, with the certificates supplied at every boot by the host.
 install -m 0755 mottainai-pawaanpu pawaanpuctl /usr/bin/

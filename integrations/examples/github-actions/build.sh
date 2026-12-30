@@ -4,14 +4,14 @@
 set -e
 files=$1 image=$2 dir=$(dirname "$0")
 node=24.24.0 act=0.2.99
-ubuntu=https://cloud-images.ubuntu.com/noble/current
+ubuntu=https://cloud-images.ubuntu.com/resolute/current
 
 # get <url of the directory> <file> <file with the checksums>
 get() {
 	curl -sSfL -o "$2" "$1/$2"
 	curl -sSfL "$1/$3" | grep "[ *]$2\$" | sha256sum -c
 }
-get $ubuntu noble-server-cloudimg-amd64.img SHA256SUMS
+get $ubuntu resolute-server-cloudimg-amd64.img SHA256SUMS
 get https://nodejs.org/dist/v$node node-v$node-linux-x64.tar.xz SHASUMS256.txt
 get https://github.com/nektos/act/releases/download/v$act act_Linux_x86_64.tar.gz checksums.txt
 
@@ -25,7 +25,7 @@ echo "instance-id: github-actions" > seed/meta-data
 xorriso -as mkisofs -quiet -V cidata -J -r -o seed.iso seed 2>/dev/null
 
 # The first boot extends the system to the whole disk.
-mv noble-server-cloudimg-amd64.img disk.qcow2
+mv resolute-server-cloudimg-amd64.img disk.qcow2
 qemu-img resize -q disk.qcow2 30G
 timeout 1200 qemu-system-x86_64 -machine q35 -accel kvm -accel tcg -cpu max -smp 2 -m 2048 \
 	-display none -serial file:image.log -nic user,model=virtio-net-pci \

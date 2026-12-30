@@ -1,6 +1,6 @@
 # GitHub Actions in a virtual machine
 
-An image with Ubuntu 24.04, `mottainai-pawaanpu` and [`act`](https://github.com/nektos/act)
+An image with Ubuntu 26.04, `mottainai-pawaanpu` and [`act`](https://github.com/nektos/act)
 to execute the workflows of a project without a push. The user of the jobs is `runner`, with
 `sudo`, as on GitHub: use the image only for disposable machines without other data.
 
@@ -20,6 +20,6 @@ With a flavor of `pawaanpu-hostd` that uses the image:
 
 ```console
 $> vm=$(pawaanpuctl guest create github)
-$> pawaanpuctl --guest $vm run --workspace-from . -- act push -W .github/workflows/push.yml
+$> pawaanpuctl --guest $vm run --workspace-from . -- sudo act push -P ubuntu-latest=-self-hosted -W .github/workflows/push.yml
 $> pawaanpuctl guest destroy $vm
 ```
