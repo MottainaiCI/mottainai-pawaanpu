@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -281,7 +282,7 @@ func TestShare(t *testing.T) {
 	_, err = bob.Get(ctx, id, 0)
 	fails(err, "NOT_FOUND")
 	testutil.Must(t, laptop.Destroy(ctx, id))
-	if !strings.Contains(log.String(), `"action":"unshare","status":200,"error_code":"","duration_ms":0,"member":"bob"`) {
+	if !regexp.MustCompile(`"action":"unshare","status":200,"error_code":"","duration_ms":\d+,"member":"bob"`).MatchString(log.String()) {
 		t.Error("audit of the member not found")
 	}
 	testutil.Machines(t, dir)

@@ -190,6 +190,7 @@ func TestUpstream(t *testing.T) {
 			t.Errorf("unexpected answer %d %q", got, out)
 		}
 	}
+	c.set("Basic x", 0) // The order of the map is random.
 	if got, out, h := f.get("www.example.org"); got != http.StatusBadGateway || h.Get("Proxy-Authenticate") != "" || !strings.Contains(out, "credentials") {
 		t.Errorf("unexpected answer %d %q %v", got, out, h)
 	}
