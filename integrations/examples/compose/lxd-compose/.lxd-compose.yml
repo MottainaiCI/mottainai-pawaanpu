@@ -1,0 +1,7 @@
+general:
+  lxd_confdir: ./lxd-conf
+logging:
+  runtime_cmds_output: true
+env_dirs:
+  - ./envs
+render_default_file: ./render/default.yml

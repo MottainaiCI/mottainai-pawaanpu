@@ -1,0 +1,74 @@
+version: "1"
+
+template_engine:
+  engine: mottainai
+
+projects:
+  - name: pawaanpu
+    description: Mottainai Pawaanpu in Incus or LXD containers.
+
+    vars:
+      - envs:
+          pawaanpu_client: {{ .Values.client }}
+          # A container has less user IDs than a host: the default range of the
+          # isolated workspaces doesn't exist there.
+          pawaanpu_uid_start: 100000000
+
+    groups:
+      - name: nodes
+        description: The containers with the daemon
+        connection: {{ .Values.connection }}
+        common_profiles: [default]
+        ephemeral: false
+        config:
+          # For the isolated workspaces. The containers stay unprivileged.
+          security.nesting: "true"
+
+        hooks:
+          - event: pre-group
+            node: host
+            commands:
+              - sh ../common/pki.sh {{ .Values.client }}{{ range .Values.nodes }} {{ .name }}{{ end }}
+
+        nodes:
+{{- range .Values.nodes }}
+          - name: {{ .name }}
+            image_source: {{ .image }}
+            image_remote_server: {{ .remote | default "images" }}
+            entrypoint: [/bin/sh, -c]
+
+            hooks:
+              - event: post-node-creation
+                commands:
+                  # The init of the container needs some seconds.
+                  - >-
+                    for i in $(seq 60); do
+                    [ ! -e /run/openrc/softlevel ] || exit 0;
+                    case "$(systemctl is-system-running 2> /dev/null)" in running|degraded) exit 0;; esac;
+                    sleep 1; done; exit 1
+              - event: pre-node-sync
+                commands:
+                  - rm -rf /var/lib/pawaanpu-setup && mkdir -m 0700 /var/lib/pawaanpu-setup
+              - event: post-node-sync
+                commands:
+                  - sh /var/lib/pawaanpu-setup/install.sh
+
+            config_templates:
+              - source: ../../common/config.yml.tmpl
+                dst: build/{{ .name }}/config.yml
+
+            sync_resources:
+              - {source: build/{{ .name }}/config.yml, dst: /var/lib/pawaanpu-setup/config.yml}
+              - {source: ../../common/install.sh, dst: /var/lib/pawaanpu-setup/install.sh}
+              - {source: ../../common/pki/ca.crt, dst: /var/lib/pawaanpu-setup/ca.crt}
+              - {source: ../../common/pki/{{ .name }}/server.crt, dst: /var/lib/pawaanpu-setup/server.crt}
+              - {source: ../../common/pki/{{ .name }}/server.key, dst: /var/lib/pawaanpu-setup/server.key}
+{{- if eq $.Values.source "files" }}
+{{- range $f := list "mottainai-pawaanpu" "pawaanpuctl" }}
+              - {source: {{ $.Values.programs }}/{{ $f }}, dst: /var/lib/pawaanpu-setup/{{ $f }}}
+{{- end }}
+              - {source: {{ $.Values.programs }}/contrib/systemd/mottainai-pawaanpu.service, dst: /var/lib/pawaanpu-setup/services/mottainai-pawaanpu.service}
+              - {source: {{ $.Values.programs }}/contrib/openrc/mottainai-pawaanpu.initd, dst: /var/lib/pawaanpu-setup/services/mottainai-pawaanpu.initd}
+              - {source: {{ $.Values.programs }}/contrib/openrc/mottainai-pawaanpu.confd, dst: /var/lib/pawaanpu-setup/services/mottainai-pawaanpu.confd}
+{{- end }}
+{{- end }}

@@ -1,0 +1,17 @@
+# The remote of lxd-conf/config.yml where the containers are created.
+connection: local-incus
+# The common name of the client that can use the nodes.
+client: alice
+# files: the programs compiled with "make build" in this repository.
+# anise: the packages, on an image of Macaroni OS.
+source: files
+programs: ../../../../..
+# The containers. The remote of the image is "images" if missing.
+nodes:
+  - name: pawaanpu-debian
+    image: debian/13
+  - name: pawaanpu-alpine
+    image: alpine/3.23
+  - name: pawaanpu-terragon
+    image: macaroni/terragon-minimal
+    remote: macaroni
