@@ -9,8 +9,9 @@ REST API for more runtimes on a single HTTPS port. The API is described by
 The users authenticate with a client certificate, the token of a service account
 or an OIDC access token (issuer, audience, expiration and scopes are verified).
 Their credentials are never sent to the runtimes: for every user the gateway
-signs a certificate with a duration of one hour, and it uses separate connections
-for each one. On the runtime the owner of the resources is `delegated:<user>`, i.e.
+signs a certificate with a duration of one hour (`delegation.lifetime`, at most 24h), and it
+uses separate connections for each one. The streams and the terminals end with the
+certificate of their connection: they must be opened again. On the runtime the owner of the resources is `delegated:<user>`, i.e.
 `delegated:oidc:8f3a...`.
 
     pawaanpuctl pki -d delegation ca    # CA only for the gateway

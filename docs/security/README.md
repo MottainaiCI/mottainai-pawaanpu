@@ -15,6 +15,18 @@
 * The runtime never trusts a request because it comes from a gateway or a relay: the
   certificate, the token of the plane, the ownership and the policy are always
   verified by the runtime.
+* The validity of a client certificate is verified at each request, not only on the handshake.
+  At its end the connections are closed and the sessions end, with their executions if their
+  policy is `terminate`. The gateway and the MCP server replace their clients before that; a
+  stream in progress ends with its certificate (`delegation.lifetime`).
+* `RuntimeService.UpdateRevocationList` replaces the certificates revoked by the CA that
+  issued that of the client. It requires only the signature of the CA, on a list newer than the
+  current one, and it remains after a restart. `pawaanpu-hostd` uses it for its machines.
+* `RuntimeService.UpdateCertificate` extends the certificate of the server, with the same key and
+  names. As above, only the signature of the CA that issued both the current one and the
+  certificate of the client authorizes it.
+* A daemon that isn't root executes the commands with its own user: they can read its keys. It
+  writes a warning. Use it only for one client.
 * An empty `allowed` admits every certificate of the client CA. With a gateway, use
   `allowed: ["delegated:*"]`, so the clients can't skip its rules.
 * The flavors of hostd decide image, resources and arguments of QEMU: the clients select only

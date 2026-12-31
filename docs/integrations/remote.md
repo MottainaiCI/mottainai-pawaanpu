@@ -88,9 +88,10 @@ publishes the guests with a stable id and not with the CID, that could be
 reassigned: a wrong guest doesn't have the certificate and it's refused by the
 client.
 
-The guests are static or found by a command that returns their list; the examples
-for libvirt and Incus are on `integrations/examples/discovery`. If the command fails
-the known guests remain. For a container share the directory of the sockets and
+The guests are static or found by the commands of `discovery`, a list of sources with
+their own interval, labels and hooks; the examples for libvirt and Incus are on
+`integrations/examples/discovery`. If a command fails its known guests remain and the
+other sources aren't affected. An id is only of the first source that returns it. For a container share the directory of the sockets and
 enable `transports.unix.tls_profile` on its runtime. The guests
 of the configuration and of the discovery are never created or removed.
 
@@ -121,7 +122,7 @@ its options in the section `qemu`, also the custom arguments `args`.
 | `GET /v1/flavors` | flavors permitted to the user |
 | `POST /v1/guests` `{"flavor", "ttl_seconds", "persistent"}` | 202, with the state `creating`; 429 over the limits |
 | `GET /v1/guests/<id>?wait_seconds=<n>` | the guest, at the end of the creation; for the owner `access` contains how to connect |
-| `POST /v1/guests/<id>/renew` `{"ttl_seconds"}` | new expiration, from now |
+| `POST /v1/guests/<id>/renew` `{"ttl_seconds"}` | new expiration, from now; 409 after the end of the CA |
 | `PUT`, `DELETE /v1/guests/<id>/members/<user>` | another user can enter in the machine (also `members` of the creation), only for the owner |
 | `DELETE /v1/guests/<id>` | at the end of the removal |
 
@@ -132,10 +133,23 @@ machines can't be created, renewed or removed (501): hostd has only the guests a
   for the key that the owner used on the request: the private key isn't sent and the other
   users can't enter in the machine.
 * The owner is a name: more certificates with the same name are the same user. The members
-  have their identity and a certificate valid one hour, because the daemon of the machine
-  can't know that a member was removed.
+  have their identity and a certificate valid `vms.member_validity` (default 1h). When a member is removed hostd signs a
+  CRL with the CA of the machine and sends it with `RuntimeService.UpdateRevocationList`: the
+  daemon refuses those certificates and ends the sessions and the executions of the user. With
+  a daemon that doesn't support it hostd closes the connections of the machine, and the event
+  `vm.unshared` has a reason: a certificate saved remains valid until its end.
+* The certificate of a temporary machine ends 5 minutes after it. `renew` signs another one for
+  the same key and sends it with `RuntimeService.UpdateCertificate`: the daemon accepts it only
+  from the CA that issued the current one, with the same names. Without the confirmation of the
+  machine the expiration doesn't change. The limits are `vms.max_ttl` for each request and
+  `vms.ca_validity`, from the creation, for the whole life. A daemon that doesn't support it
+  can't be renewed.
+* A change (`share`, `unshare`, `renew`, `start`, `stop`, `reboot`) that can't be saved is
+  refused with `INTERNAL`, without events: otherwise it would be lost at the next start.
 * The machines are processes of hostd. The temporary ones are removed at the expiration, at
-  the end of the system and with the stop of hostd, without a persistent state.
+  the end of the system and with the stop of hostd. Their owner and expiration are in
+  `<vms.state_dir>/<id>/machine.yml`: if hostd is killed, at its next start it terminates the
+  processes that survived, removes the files and writes the event `vm.removed`.
 * They aren't announced to a gateway, because their CA is different.
 * `destroy` on the machines of the others needs an explicit rule: `"*"` doesn't include it.
 * With systemd use `contrib/systemd/examples/hostd-vms.conf`.
