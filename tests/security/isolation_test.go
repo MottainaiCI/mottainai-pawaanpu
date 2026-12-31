@@ -120,10 +120,12 @@ func TestIsolationEscape(t *testing.T) {
 	host, err := net.Listen("tcp", "127.0.0.1:0")
 	Must(t, err)
 	defer host.Close()
+	// Without the programs of the machine: they could be millions of files, as on GitHub.
+	const find = `find / \( -path /usr -o -path /opt \) -prune -o -name '%s' -print 2>/dev/null | grep .`
 	for name, script := range map[string]string{
 		"state":            "ls " + r.Dir,
-		"other workspaces": "find / -name private-of-b 2>/dev/null | grep .",
-		"sockets":          "find / -name '*.sock' 2>/dev/null | grep .",
+		"other workspaces": fmt.Sprintf(find, "private-of-b"),
+		"sockets":          fmt.Sprintf(find, "*.sock"),
 		"configuration":    "ls -A /etc/mottainai-pawaanpu 2>/dev/null | grep .",
 		"init":             "ls /proc/1/root/ || cat /proc/1/environ || ls -l /proc/1/fd",
 		"processes":        fmt.Sprintf("test -d /proc/%d && grep -q %s /proc/%d/comm", os.Getpid(), "security", os.Getpid()),
