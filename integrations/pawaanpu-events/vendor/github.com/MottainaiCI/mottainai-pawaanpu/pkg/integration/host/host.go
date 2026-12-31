@@ -19,6 +19,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"time"
@@ -52,6 +53,8 @@ type Guest struct {
 	State   string            `json:"state,omitempty"`
 	Healthy bool              `json:"healthy"`
 	Actions []string          `json:"actions"` // Permitted and available.
+	// Source is the discovery that listed the guest, if any.
+	Source string `json:"source,omitempty"`
 
 	// Only for the machines created from a flavor.
 	Flavor string `json:"flavor,omitempty"`
@@ -70,8 +73,78 @@ type Guest struct {
 	Connections *int `json:"connections,omitempty"`
 	// RebootBefore is the max time of a drain-reboot.
 	RebootBefore *time.Time `json:"reboot_before,omitempty"`
+	// System is what the system of a running machine declares: use it as
+	// information, not to decide who can access. It's updated by List.
+	System *System `json:"system,omitempty"`
 	// Access is only for the owner and the members of a running machine, see Get.
 	Access *Access `json:"access,omitempty"`
+}
+
+// System describes the system of a machine. The sizes are in bytes, the disk is
+// that of the workspaces.
+type System struct {
+	CPUs            uint32      `json:"cpus"`
+	Load            *float64    `json:"load,omitempty"` // Average of the last minute.
+	MemoryTotal     uint64      `json:"memory_total"`
+	MemoryAvailable uint64      `json:"memory_available"`
+	DiskTotal       uint64      `json:"disk_total"`
+	DiskAvailable   uint64      `json:"disk_available"`
+	Interfaces      []Interface `json:"interfaces,omitempty"`
+}
+
+// Interface is a network interface of a machine.
+type Interface struct {
+	Name      string   `json:"name"`
+	Addresses []string `json:"addresses"`        // With the length of the prefix.
+	Uplink    bool     `json:"uplink,omitempty"` // Connected outside of the machine.
+}
+
+// Addresses returns the IPs to reach the machine: those of its uplinks, IPv6
+// only without IPv4.
+func (s *System) Addresses() []string {
+	if s == nil {
+		return nil
+	}
+	var v4, v6 []string
+	for _, i := range s.Interfaces {
+		if !i.Uplink {
+			continue
+		}
+		for _, a := range i.Addresses {
+			switch p, err := netip.ParsePrefix(a); {
+			case err != nil:
+			case p.Addr().Is4():
+				v4 = append(v4, p.Addr().String())
+			default:
+				v6 = append(v6, p.Addr().String())
+			}
+		}
+	}
+	if len(v4) > 0 {
+		return v4
+	}
+	return v6
+}
+
+// CPU returns the load and the number of CPUs, i.e. 0.35/2, or only the second
+// if the daemon of the machine doesn't declare the load.
+func (s *System) CPU() string {
+	if s == nil || s.CPUs == 0 {
+		return ""
+	}
+	if s.Load == nil {
+		return fmt.Sprint(s.CPUs)
+	}
+	return fmt.Sprintf("%.2f/%d", *s.Load, s.CPUs)
+}
+
+// Disk returns the space used and the total, i.e. 1.9/11.7 GiB.
+func (s *System) Disk() string {
+	if s == nil || s.DiskTotal == 0 {
+		return ""
+	}
+	const gib = 1 << 30
+	return fmt.Sprintf("%.1f/%.1f GiB", float64(s.DiskTotal-min(s.DiskAvailable, s.DiskTotal))/gib, float64(s.DiskTotal)/gib)
 }
 
 // Access is what the owner or a member needs to connect to a machine: there isn't a
@@ -104,7 +177,16 @@ type Flavor struct {
 	// PersistentOnly if it can't create the others.
 	Persistent     bool `json:"persistent,omitempty"`
 	PersistentOnly bool `json:"persistent_only,omitempty"`
+	// State of the image. It's empty with the previous versions of the host.
+	State string `json:"state,omitempty"`
 }
+
+// States of the image of a flavor: only with ready the machines can be created.
+const (
+	FlavorReady     = "ready"
+	FlavorPreparing = "preparing"
+	FlavorFailed    = "failed"
+)
 
 // Create is the request of a machine.
 type Create struct {
@@ -256,7 +338,8 @@ func (c *Client) Share(ctx context.Context, id, user string) error {
 	return c.call(ctx, http.MethodPut, "guests/"+url.PathEscape(id)+"/members/"+url.PathEscape(user), nil, nil)
 }
 
-// Unshare removes a user. Its last certificate remains valid up to an hour.
+// Unshare removes a user, with its connections and its commands. If the machine can't
+// revoke its certificates the event VMUnshared has a reason.
 func (c *Client) Unshare(ctx context.Context, id, user string) error {
 	return c.call(ctx, http.MethodDelete, "guests/"+url.PathEscape(id)+"/members/"+url.PathEscape(user), nil, nil)
 }

@@ -75,7 +75,7 @@ func (x HealthResponse_Status) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use HealthResponse_Status.Descriptor instead.
 func (HealthResponse_Status) EnumDescriptor() ([]byte, []int) {
-	return file_v1_control_runtime_proto_rawDescGZIP(), []int{11, 0}
+	return file_v1_control_runtime_proto_rawDescGZIP(), []int{16, 0}
 }
 
 type GetInfoRequest struct {
@@ -421,8 +421,14 @@ type GetSystemInfoResponse struct {
 	MemoryAvailable uint64                 `protobuf:"varint,7,opt,name=memory_available,json=memoryAvailable,proto3" json:"memory_available,omitempty"`
 	DiskTotal       uint64                 `protobuf:"varint,8,opt,name=disk_total,json=diskTotal,proto3" json:"disk_total,omitempty"`
 	DiskAvailable   uint64                 `protobuf:"varint,9,opt,name=disk_available,json=diskAvailable,proto3" json:"disk_available,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Active interfaces with an address, without the loopback. Empty for the
+	// identities limited to a namespace.
+	Interfaces []*NetworkInterface `protobuf:"bytes,10,rep,name=interfaces,proto3" json:"interfaces,omitempty"`
+	// Processes that run or wait for a CPU or a disk, on average in the last
+	// minute. Absent from the previous versions.
+	Load          *float64 `protobuf:"fixed64,11,opt,name=load,proto3,oneof" json:"load,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetSystemInfoResponse) Reset() {
@@ -518,6 +524,83 @@ func (x *GetSystemInfoResponse) GetDiskAvailable() uint64 {
 	return 0
 }
 
+func (x *GetSystemInfoResponse) GetInterfaces() []*NetworkInterface {
+	if x != nil {
+		return x.Interfaces
+	}
+	return nil
+}
+
+func (x *GetSystemInfoResponse) GetLoad() float64 {
+	if x != nil && x.Load != nil {
+		return *x.Load
+	}
+	return 0
+}
+
+type NetworkInterface struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// With the length of the prefix, i.e. 192.0.2.10/24. Link-local excluded.
+	Addresses []string `protobuf:"bytes,2,rep,name=addresses,proto3" json:"addresses,omitempty"`
+	// A card, or the interface of a default route. The others are internal, i.e.
+	// the bridge of the containers.
+	Uplink        bool `protobuf:"varint,3,opt,name=uplink,proto3" json:"uplink,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NetworkInterface) Reset() {
+	*x = NetworkInterface{}
+	mi := &file_v1_control_runtime_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NetworkInterface) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NetworkInterface) ProtoMessage() {}
+
+func (x *NetworkInterface) ProtoReflect() protoreflect.Message {
+	mi := &file_v1_control_runtime_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NetworkInterface.ProtoReflect.Descriptor instead.
+func (*NetworkInterface) Descriptor() ([]byte, []int) {
+	return file_v1_control_runtime_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *NetworkInterface) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *NetworkInterface) GetAddresses() []string {
+	if x != nil {
+		return x.Addresses
+	}
+	return nil
+}
+
+func (x *NetworkInterface) GetUplink() bool {
+	if x != nil {
+		return x.Uplink
+	}
+	return false
+}
+
 type GetMetricsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -526,7 +609,7 @@ type GetMetricsRequest struct {
 
 func (x *GetMetricsRequest) Reset() {
 	*x = GetMetricsRequest{}
-	mi := &file_v1_control_runtime_proto_msgTypes[8]
+	mi := &file_v1_control_runtime_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -538,7 +621,7 @@ func (x *GetMetricsRequest) String() string {
 func (*GetMetricsRequest) ProtoMessage() {}
 
 func (x *GetMetricsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_control_runtime_proto_msgTypes[8]
+	mi := &file_v1_control_runtime_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -551,7 +634,7 @@ func (x *GetMetricsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMetricsRequest.ProtoReflect.Descriptor instead.
 func (*GetMetricsRequest) Descriptor() ([]byte, []int) {
-	return file_v1_control_runtime_proto_rawDescGZIP(), []int{8}
+	return file_v1_control_runtime_proto_rawDescGZIP(), []int{9}
 }
 
 type GetMetricsResponse struct {
@@ -575,7 +658,7 @@ type GetMetricsResponse struct {
 
 func (x *GetMetricsResponse) Reset() {
 	*x = GetMetricsResponse{}
-	mi := &file_v1_control_runtime_proto_msgTypes[9]
+	mi := &file_v1_control_runtime_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -587,7 +670,7 @@ func (x *GetMetricsResponse) String() string {
 func (*GetMetricsResponse) ProtoMessage() {}
 
 func (x *GetMetricsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_control_runtime_proto_msgTypes[9]
+	mi := &file_v1_control_runtime_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -600,7 +683,7 @@ func (x *GetMetricsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMetricsResponse.ProtoReflect.Descriptor instead.
 func (*GetMetricsResponse) Descriptor() ([]byte, []int) {
-	return file_v1_control_runtime_proto_rawDescGZIP(), []int{9}
+	return file_v1_control_runtime_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetMetricsResponse) GetSessions() uint32 {
@@ -694,6 +777,202 @@ func (x *GetMetricsResponse) GetGoroutines() uint32 {
 	return 0
 }
 
+type UpdateRevocationListRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// X.509 CRL, as DER. Its number must be greater than that of the current one.
+	Crl []byte `protobuf:"bytes,1,opt,name=crl,proto3" json:"crl,omitempty"`
+	// Common names removed: their executions are cancelled too, also those that
+	// continue after the end of the session.
+	Users         []string `protobuf:"bytes,2,rep,name=users,proto3" json:"users,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateRevocationListRequest) Reset() {
+	*x = UpdateRevocationListRequest{}
+	mi := &file_v1_control_runtime_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateRevocationListRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateRevocationListRequest) ProtoMessage() {}
+
+func (x *UpdateRevocationListRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_v1_control_runtime_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateRevocationListRequest.ProtoReflect.Descriptor instead.
+func (*UpdateRevocationListRequest) Descriptor() ([]byte, []int) {
+	return file_v1_control_runtime_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *UpdateRevocationListRequest) GetCrl() []byte {
+	if x != nil {
+		return x.Crl
+	}
+	return nil
+}
+
+func (x *UpdateRevocationListRequest) GetUsers() []string {
+	if x != nil {
+		return x.Users
+	}
+	return nil
+}
+
+type UpdateRevocationListResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sessions      uint32                 `protobuf:"varint,1,opt,name=sessions,proto3" json:"sessions,omitempty"`     // Ended.
+	Executions    uint32                 `protobuf:"varint,2,opt,name=executions,proto3" json:"executions,omitempty"` // Cancelled.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateRevocationListResponse) Reset() {
+	*x = UpdateRevocationListResponse{}
+	mi := &file_v1_control_runtime_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateRevocationListResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateRevocationListResponse) ProtoMessage() {}
+
+func (x *UpdateRevocationListResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_v1_control_runtime_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateRevocationListResponse.ProtoReflect.Descriptor instead.
+func (*UpdateRevocationListResponse) Descriptor() ([]byte, []int) {
+	return file_v1_control_runtime_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *UpdateRevocationListResponse) GetSessions() uint32 {
+	if x != nil {
+		return x.Sessions
+	}
+	return 0
+}
+
+func (x *UpdateRevocationListResponse) GetExecutions() uint32 {
+	if x != nil {
+		return x.Executions
+	}
+	return 0
+}
+
+type UpdateCertificateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Certificate   []byte                 `protobuf:"bytes,1,opt,name=certificate,proto3" json:"certificate,omitempty"` // X.509, as DER.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateCertificateRequest) Reset() {
+	*x = UpdateCertificateRequest{}
+	mi := &file_v1_control_runtime_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateCertificateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateCertificateRequest) ProtoMessage() {}
+
+func (x *UpdateCertificateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_v1_control_runtime_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateCertificateRequest.ProtoReflect.Descriptor instead.
+func (*UpdateCertificateRequest) Descriptor() ([]byte, []int) {
+	return file_v1_control_runtime_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *UpdateCertificateRequest) GetCertificate() []byte {
+	if x != nil {
+		return x.Certificate
+	}
+	return nil
+}
+
+type UpdateCertificateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Of the certificate in use: one that ends before isn't replaced.
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateCertificateResponse) Reset() {
+	*x = UpdateCertificateResponse{}
+	mi := &file_v1_control_runtime_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateCertificateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateCertificateResponse) ProtoMessage() {}
+
+func (x *UpdateCertificateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_v1_control_runtime_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateCertificateResponse.ProtoReflect.Descriptor instead.
+func (*UpdateCertificateResponse) Descriptor() ([]byte, []int) {
+	return file_v1_control_runtime_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *UpdateCertificateResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
 type HealthRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -702,7 +981,7 @@ type HealthRequest struct {
 
 func (x *HealthRequest) Reset() {
 	*x = HealthRequest{}
-	mi := &file_v1_control_runtime_proto_msgTypes[10]
+	mi := &file_v1_control_runtime_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -714,7 +993,7 @@ func (x *HealthRequest) String() string {
 func (*HealthRequest) ProtoMessage() {}
 
 func (x *HealthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_control_runtime_proto_msgTypes[10]
+	mi := &file_v1_control_runtime_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -727,7 +1006,7 @@ func (x *HealthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthRequest.ProtoReflect.Descriptor instead.
 func (*HealthRequest) Descriptor() ([]byte, []int) {
-	return file_v1_control_runtime_proto_rawDescGZIP(), []int{10}
+	return file_v1_control_runtime_proto_rawDescGZIP(), []int{15}
 }
 
 type HealthResponse struct {
@@ -740,7 +1019,7 @@ type HealthResponse struct {
 
 func (x *HealthResponse) Reset() {
 	*x = HealthResponse{}
-	mi := &file_v1_control_runtime_proto_msgTypes[11]
+	mi := &file_v1_control_runtime_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -752,7 +1031,7 @@ func (x *HealthResponse) String() string {
 func (*HealthResponse) ProtoMessage() {}
 
 func (x *HealthResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_control_runtime_proto_msgTypes[11]
+	mi := &file_v1_control_runtime_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -765,7 +1044,7 @@ func (x *HealthResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthResponse.ProtoReflect.Descriptor instead.
 func (*HealthResponse) Descriptor() ([]byte, []int) {
-	return file_v1_control_runtime_proto_rawDescGZIP(), []int{11}
+	return file_v1_control_runtime_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *HealthResponse) GetStatus() HealthResponse_Status {
@@ -796,7 +1075,7 @@ type ListenerHealth struct {
 
 func (x *ListenerHealth) Reset() {
 	*x = ListenerHealth{}
-	mi := &file_v1_control_runtime_proto_msgTypes[12]
+	mi := &file_v1_control_runtime_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -808,7 +1087,7 @@ func (x *ListenerHealth) String() string {
 func (*ListenerHealth) ProtoMessage() {}
 
 func (x *ListenerHealth) ProtoReflect() protoreflect.Message {
-	mi := &file_v1_control_runtime_proto_msgTypes[12]
+	mi := &file_v1_control_runtime_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -821,7 +1100,7 @@ func (x *ListenerHealth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListenerHealth.ProtoReflect.Descriptor instead.
 func (*ListenerHealth) Descriptor() ([]byte, []int) {
-	return file_v1_control_runtime_proto_rawDescGZIP(), []int{12}
+	return file_v1_control_runtime_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ListenerHealth) GetPlane() string {
@@ -891,7 +1170,7 @@ const file_v1_control_runtime_proto_rawDesc = "" +
 	"\x16GetCapabilitiesRequest\"i\n" +
 	"\x17GetCapabilitiesResponse\x12N\n" +
 	"\fcapabilities\x18\x01 \x01(\v2*.mottainai.pawaanpu.v1.common.CapabilitiesR\fcapabilities\"\x16\n" +
-	"\x14GetSystemInfoRequest\"\x97\x02\n" +
+	"\x14GetSystemInfoRequest\"\x8a\x03\n" +
 	"\x15GetSystemInfoResponse\x12\x1a\n" +
 	"\bhostname\x18\x01 \x01(\tR\bhostname\x12\x0e\n" +
 	"\x02os\x18\x02 \x01(\tR\x02os\x12\x12\n" +
@@ -902,7 +1181,17 @@ const file_v1_control_runtime_proto_rawDesc = "" +
 	"\x10memory_available\x18\a \x01(\x04R\x0fmemoryAvailable\x12\x1d\n" +
 	"\n" +
 	"disk_total\x18\b \x01(\x04R\tdiskTotal\x12%\n" +
-	"\x0edisk_available\x18\t \x01(\x04R\rdiskAvailable\"\x13\n" +
+	"\x0edisk_available\x18\t \x01(\x04R\rdiskAvailable\x12O\n" +
+	"\n" +
+	"interfaces\x18\n" +
+	" \x03(\v2/.mottainai.pawaanpu.v1.control.NetworkInterfaceR\n" +
+	"interfaces\x12\x17\n" +
+	"\x04load\x18\v \x01(\x01H\x00R\x04load\x88\x01\x01B\a\n" +
+	"\x05_load\"\\\n" +
+	"\x10NetworkInterface\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1c\n" +
+	"\taddresses\x18\x02 \x03(\tR\taddresses\x12\x16\n" +
+	"\x06uplink\x18\x03 \x01(\bR\x06uplink\"\x13\n" +
 	"\x11GetMetricsRequest\"\xf0\x03\n" +
 	"\x12GetMetricsResponse\x12\x1a\n" +
 	"\bsessions\x18\x01 \x01(\rR\bsessions\x12\x1e\n" +
@@ -923,7 +1212,20 @@ const file_v1_control_runtime_proto_rawDesc = "" +
 	"memoryHeap\x12\x1e\n" +
 	"\n" +
 	"goroutines\x18\r \x01(\rR\n" +
-	"goroutines\"\x0f\n" +
+	"goroutines\"E\n" +
+	"\x1bUpdateRevocationListRequest\x12\x10\n" +
+	"\x03crl\x18\x01 \x01(\fR\x03crl\x12\x14\n" +
+	"\x05users\x18\x02 \x03(\tR\x05users\"Z\n" +
+	"\x1cUpdateRevocationListResponse\x12\x1a\n" +
+	"\bsessions\x18\x01 \x01(\rR\bsessions\x12\x1e\n" +
+	"\n" +
+	"executions\x18\x02 \x01(\rR\n" +
+	"executions\"<\n" +
+	"\x18UpdateCertificateRequest\x12 \n" +
+	"\vcertificate\x18\x01 \x01(\fR\vcertificate\"V\n" +
+	"\x19UpdateCertificateResponse\x129\n" +
+	"\n" +
+	"expires_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\x0f\n" +
 	"\rHealthRequest\"\x8b\x02\n" +
 	"\x0eHealthResponse\x12L\n" +
 	"\x06status\x18\x01 \x01(\x0e24.mottainai.pawaanpu.v1.control.HealthResponse.StatusR\x06status\x12K\n" +
@@ -939,7 +1241,7 @@ const file_v1_control_runtime_proto_rawDesc = "" +
 	"\aaddress\x18\x03 \x01(\tR\aaddress\x12\x18\n" +
 	"\aserving\x18\x04 \x01(\bR\aserving\x12\x14\n" +
 	"\x05error\x18\x05 \x01(\tR\x05error\x12\x12\n" +
-	"\x04name\x18\x06 \x01(\tR\x04name2\xc6\x05\n" +
+	"\x04name\x18\x06 \x01(\tR\x04name2\xe1\a\n" +
 	"\x0eRuntimeService\x12h\n" +
 	"\aGetInfo\x12-.mottainai.pawaanpu.v1.control.GetInfoRequest\x1a..mottainai.pawaanpu.v1.control.GetInfoResponse\x12q\n" +
 	"\n" +
@@ -948,7 +1250,9 @@ const file_v1_control_runtime_proto_rawDesc = "" +
 	"\rGetSystemInfo\x123.mottainai.pawaanpu.v1.control.GetSystemInfoRequest\x1a4.mottainai.pawaanpu.v1.control.GetSystemInfoResponse\x12q\n" +
 	"\n" +
 	"GetMetrics\x120.mottainai.pawaanpu.v1.control.GetMetricsRequest\x1a1.mottainai.pawaanpu.v1.control.GetMetricsResponse\x12e\n" +
-	"\x06Health\x12,.mottainai.pawaanpu.v1.control.HealthRequest\x1a-.mottainai.pawaanpu.v1.control.HealthResponseBMZKgithub.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control;controlpbb\x06proto3"
+	"\x06Health\x12,.mottainai.pawaanpu.v1.control.HealthRequest\x1a-.mottainai.pawaanpu.v1.control.HealthResponse\x12\x8f\x01\n" +
+	"\x14UpdateRevocationList\x12:.mottainai.pawaanpu.v1.control.UpdateRevocationListRequest\x1a;.mottainai.pawaanpu.v1.control.UpdateRevocationListResponse\x12\x86\x01\n" +
+	"\x11UpdateCertificate\x127.mottainai.pawaanpu.v1.control.UpdateCertificateRequest\x1a8.mottainai.pawaanpu.v1.control.UpdateCertificateResponseBMZKgithub.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control;controlpbb\x06proto3"
 
 var (
 	file_v1_control_runtime_proto_rawDescOnce sync.Once
@@ -963,47 +1267,58 @@ func file_v1_control_runtime_proto_rawDescGZIP() []byte {
 }
 
 var file_v1_control_runtime_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_v1_control_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_v1_control_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_v1_control_runtime_proto_goTypes = []any{
-	(HealthResponse_Status)(0),      // 0: mottainai.pawaanpu.v1.control.HealthResponse.Status
-	(*GetInfoRequest)(nil),          // 1: mottainai.pawaanpu.v1.control.GetInfoRequest
-	(*GetInfoResponse)(nil),         // 2: mottainai.pawaanpu.v1.control.GetInfoResponse
-	(*GetVersionRequest)(nil),       // 3: mottainai.pawaanpu.v1.control.GetVersionRequest
-	(*GetVersionResponse)(nil),      // 4: mottainai.pawaanpu.v1.control.GetVersionResponse
-	(*GetCapabilitiesRequest)(nil),  // 5: mottainai.pawaanpu.v1.control.GetCapabilitiesRequest
-	(*GetCapabilitiesResponse)(nil), // 6: mottainai.pawaanpu.v1.control.GetCapabilitiesResponse
-	(*GetSystemInfoRequest)(nil),    // 7: mottainai.pawaanpu.v1.control.GetSystemInfoRequest
-	(*GetSystemInfoResponse)(nil),   // 8: mottainai.pawaanpu.v1.control.GetSystemInfoResponse
-	(*GetMetricsRequest)(nil),       // 9: mottainai.pawaanpu.v1.control.GetMetricsRequest
-	(*GetMetricsResponse)(nil),      // 10: mottainai.pawaanpu.v1.control.GetMetricsResponse
-	(*HealthRequest)(nil),           // 11: mottainai.pawaanpu.v1.control.HealthRequest
-	(*HealthResponse)(nil),          // 12: mottainai.pawaanpu.v1.control.HealthResponse
-	(*ListenerHealth)(nil),          // 13: mottainai.pawaanpu.v1.control.ListenerHealth
-	(*timestamppb.Timestamp)(nil),   // 14: google.protobuf.Timestamp
-	(*common.Capabilities)(nil),     // 15: mottainai.pawaanpu.v1.common.Capabilities
+	(HealthResponse_Status)(0),           // 0: mottainai.pawaanpu.v1.control.HealthResponse.Status
+	(*GetInfoRequest)(nil),               // 1: mottainai.pawaanpu.v1.control.GetInfoRequest
+	(*GetInfoResponse)(nil),              // 2: mottainai.pawaanpu.v1.control.GetInfoResponse
+	(*GetVersionRequest)(nil),            // 3: mottainai.pawaanpu.v1.control.GetVersionRequest
+	(*GetVersionResponse)(nil),           // 4: mottainai.pawaanpu.v1.control.GetVersionResponse
+	(*GetCapabilitiesRequest)(nil),       // 5: mottainai.pawaanpu.v1.control.GetCapabilitiesRequest
+	(*GetCapabilitiesResponse)(nil),      // 6: mottainai.pawaanpu.v1.control.GetCapabilitiesResponse
+	(*GetSystemInfoRequest)(nil),         // 7: mottainai.pawaanpu.v1.control.GetSystemInfoRequest
+	(*GetSystemInfoResponse)(nil),        // 8: mottainai.pawaanpu.v1.control.GetSystemInfoResponse
+	(*NetworkInterface)(nil),             // 9: mottainai.pawaanpu.v1.control.NetworkInterface
+	(*GetMetricsRequest)(nil),            // 10: mottainai.pawaanpu.v1.control.GetMetricsRequest
+	(*GetMetricsResponse)(nil),           // 11: mottainai.pawaanpu.v1.control.GetMetricsResponse
+	(*UpdateRevocationListRequest)(nil),  // 12: mottainai.pawaanpu.v1.control.UpdateRevocationListRequest
+	(*UpdateRevocationListResponse)(nil), // 13: mottainai.pawaanpu.v1.control.UpdateRevocationListResponse
+	(*UpdateCertificateRequest)(nil),     // 14: mottainai.pawaanpu.v1.control.UpdateCertificateRequest
+	(*UpdateCertificateResponse)(nil),    // 15: mottainai.pawaanpu.v1.control.UpdateCertificateResponse
+	(*HealthRequest)(nil),                // 16: mottainai.pawaanpu.v1.control.HealthRequest
+	(*HealthResponse)(nil),               // 17: mottainai.pawaanpu.v1.control.HealthResponse
+	(*ListenerHealth)(nil),               // 18: mottainai.pawaanpu.v1.control.ListenerHealth
+	(*timestamppb.Timestamp)(nil),        // 19: google.protobuf.Timestamp
+	(*common.Capabilities)(nil),          // 20: mottainai.pawaanpu.v1.common.Capabilities
 }
 var file_v1_control_runtime_proto_depIdxs = []int32{
-	14, // 0: mottainai.pawaanpu.v1.control.GetInfoResponse.started_at:type_name -> google.protobuf.Timestamp
-	15, // 1: mottainai.pawaanpu.v1.control.GetCapabilitiesResponse.capabilities:type_name -> mottainai.pawaanpu.v1.common.Capabilities
-	0,  // 2: mottainai.pawaanpu.v1.control.HealthResponse.status:type_name -> mottainai.pawaanpu.v1.control.HealthResponse.Status
-	13, // 3: mottainai.pawaanpu.v1.control.HealthResponse.listeners:type_name -> mottainai.pawaanpu.v1.control.ListenerHealth
-	1,  // 4: mottainai.pawaanpu.v1.control.RuntimeService.GetInfo:input_type -> mottainai.pawaanpu.v1.control.GetInfoRequest
-	3,  // 5: mottainai.pawaanpu.v1.control.RuntimeService.GetVersion:input_type -> mottainai.pawaanpu.v1.control.GetVersionRequest
-	5,  // 6: mottainai.pawaanpu.v1.control.RuntimeService.GetCapabilities:input_type -> mottainai.pawaanpu.v1.control.GetCapabilitiesRequest
-	7,  // 7: mottainai.pawaanpu.v1.control.RuntimeService.GetSystemInfo:input_type -> mottainai.pawaanpu.v1.control.GetSystemInfoRequest
-	9,  // 8: mottainai.pawaanpu.v1.control.RuntimeService.GetMetrics:input_type -> mottainai.pawaanpu.v1.control.GetMetricsRequest
-	11, // 9: mottainai.pawaanpu.v1.control.RuntimeService.Health:input_type -> mottainai.pawaanpu.v1.control.HealthRequest
-	2,  // 10: mottainai.pawaanpu.v1.control.RuntimeService.GetInfo:output_type -> mottainai.pawaanpu.v1.control.GetInfoResponse
-	4,  // 11: mottainai.pawaanpu.v1.control.RuntimeService.GetVersion:output_type -> mottainai.pawaanpu.v1.control.GetVersionResponse
-	6,  // 12: mottainai.pawaanpu.v1.control.RuntimeService.GetCapabilities:output_type -> mottainai.pawaanpu.v1.control.GetCapabilitiesResponse
-	8,  // 13: mottainai.pawaanpu.v1.control.RuntimeService.GetSystemInfo:output_type -> mottainai.pawaanpu.v1.control.GetSystemInfoResponse
-	10, // 14: mottainai.pawaanpu.v1.control.RuntimeService.GetMetrics:output_type -> mottainai.pawaanpu.v1.control.GetMetricsResponse
-	12, // 15: mottainai.pawaanpu.v1.control.RuntimeService.Health:output_type -> mottainai.pawaanpu.v1.control.HealthResponse
-	10, // [10:16] is the sub-list for method output_type
-	4,  // [4:10] is the sub-list for method input_type
-	4,  // [4:4] is the sub-list for extension type_name
-	4,  // [4:4] is the sub-list for extension extendee
-	0,  // [0:4] is the sub-list for field type_name
+	19, // 0: mottainai.pawaanpu.v1.control.GetInfoResponse.started_at:type_name -> google.protobuf.Timestamp
+	20, // 1: mottainai.pawaanpu.v1.control.GetCapabilitiesResponse.capabilities:type_name -> mottainai.pawaanpu.v1.common.Capabilities
+	9,  // 2: mottainai.pawaanpu.v1.control.GetSystemInfoResponse.interfaces:type_name -> mottainai.pawaanpu.v1.control.NetworkInterface
+	19, // 3: mottainai.pawaanpu.v1.control.UpdateCertificateResponse.expires_at:type_name -> google.protobuf.Timestamp
+	0,  // 4: mottainai.pawaanpu.v1.control.HealthResponse.status:type_name -> mottainai.pawaanpu.v1.control.HealthResponse.Status
+	18, // 5: mottainai.pawaanpu.v1.control.HealthResponse.listeners:type_name -> mottainai.pawaanpu.v1.control.ListenerHealth
+	1,  // 6: mottainai.pawaanpu.v1.control.RuntimeService.GetInfo:input_type -> mottainai.pawaanpu.v1.control.GetInfoRequest
+	3,  // 7: mottainai.pawaanpu.v1.control.RuntimeService.GetVersion:input_type -> mottainai.pawaanpu.v1.control.GetVersionRequest
+	5,  // 8: mottainai.pawaanpu.v1.control.RuntimeService.GetCapabilities:input_type -> mottainai.pawaanpu.v1.control.GetCapabilitiesRequest
+	7,  // 9: mottainai.pawaanpu.v1.control.RuntimeService.GetSystemInfo:input_type -> mottainai.pawaanpu.v1.control.GetSystemInfoRequest
+	10, // 10: mottainai.pawaanpu.v1.control.RuntimeService.GetMetrics:input_type -> mottainai.pawaanpu.v1.control.GetMetricsRequest
+	16, // 11: mottainai.pawaanpu.v1.control.RuntimeService.Health:input_type -> mottainai.pawaanpu.v1.control.HealthRequest
+	12, // 12: mottainai.pawaanpu.v1.control.RuntimeService.UpdateRevocationList:input_type -> mottainai.pawaanpu.v1.control.UpdateRevocationListRequest
+	14, // 13: mottainai.pawaanpu.v1.control.RuntimeService.UpdateCertificate:input_type -> mottainai.pawaanpu.v1.control.UpdateCertificateRequest
+	2,  // 14: mottainai.pawaanpu.v1.control.RuntimeService.GetInfo:output_type -> mottainai.pawaanpu.v1.control.GetInfoResponse
+	4,  // 15: mottainai.pawaanpu.v1.control.RuntimeService.GetVersion:output_type -> mottainai.pawaanpu.v1.control.GetVersionResponse
+	6,  // 16: mottainai.pawaanpu.v1.control.RuntimeService.GetCapabilities:output_type -> mottainai.pawaanpu.v1.control.GetCapabilitiesResponse
+	8,  // 17: mottainai.pawaanpu.v1.control.RuntimeService.GetSystemInfo:output_type -> mottainai.pawaanpu.v1.control.GetSystemInfoResponse
+	11, // 18: mottainai.pawaanpu.v1.control.RuntimeService.GetMetrics:output_type -> mottainai.pawaanpu.v1.control.GetMetricsResponse
+	17, // 19: mottainai.pawaanpu.v1.control.RuntimeService.Health:output_type -> mottainai.pawaanpu.v1.control.HealthResponse
+	13, // 20: mottainai.pawaanpu.v1.control.RuntimeService.UpdateRevocationList:output_type -> mottainai.pawaanpu.v1.control.UpdateRevocationListResponse
+	15, // 21: mottainai.pawaanpu.v1.control.RuntimeService.UpdateCertificate:output_type -> mottainai.pawaanpu.v1.control.UpdateCertificateResponse
+	14, // [14:22] is the sub-list for method output_type
+	6,  // [6:14] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_v1_control_runtime_proto_init() }
@@ -1011,13 +1326,14 @@ func file_v1_control_runtime_proto_init() {
 	if File_v1_control_runtime_proto != nil {
 		return
 	}
+	file_v1_control_runtime_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_v1_control_runtime_proto_rawDesc), len(file_v1_control_runtime_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   13,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

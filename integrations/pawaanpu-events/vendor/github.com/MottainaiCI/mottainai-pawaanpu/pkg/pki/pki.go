@@ -122,6 +122,17 @@ func (ca *CA) Sign(key crypto.PublicKey, name string, hosts []string, server boo
 	return x509.CreateCertificate(rand.Reader, t, ca.Cert, key, ca.Key)
 }
 
+// Revoke creates the list, as DER, of the certificates of the CA that aren't valid
+// anymore. The number must increase at each new list.
+func (ca *CA) Revoke(number int64, serials []*big.Int) ([]byte, error) {
+	now := time.Now()
+	l := &x509.RevocationList{Number: big.NewInt(number), ThisUpdate: now.Add(-5 * time.Minute), NextUpdate: ca.Cert.NotAfter}
+	for _, s := range serials {
+		l.RevokedCertificateEntries = append(l.RevokedCertificateEntries, x509.RevocationListEntry{SerialNumber: s, RevocationTime: now})
+	}
+	return x509.CreateRevocationList(rand.Reader, l, ca.Cert, ca.Key)
+}
+
 // PEM returns the certificate and the key of the CA.
 func (ca *CA) PEM() ([]byte, []byte, error) { return encode(ca.Cert.Raw, ca.Key) }
 

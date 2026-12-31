@@ -308,7 +308,8 @@ func audited(method string, code codes.Code) bool {
 		return true
 	}
 	switch method {
-	case controlpb.SessionService_OpenSession_FullMethodName, controlpb.SessionService_CloseSession_FullMethodName,
+	case controlpb.RuntimeService_UpdateRevocationList_FullMethodName, controlpb.RuntimeService_UpdateCertificate_FullMethodName,
+		controlpb.SessionService_OpenSession_FullMethodName, controlpb.SessionService_CloseSession_FullMethodName,
 		controlpb.TransferControlService_PrepareUpload_FullMethodName, controlpb.TransferControlService_PrepareFetch_FullMethodName,
 		controlpb.TransferControlService_CancelTransfer_FullMethodName,
 		controlpb.IsolationService_RollbackRootfs_FullMethodName,

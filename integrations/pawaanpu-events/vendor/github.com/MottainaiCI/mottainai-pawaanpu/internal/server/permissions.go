@@ -31,6 +31,9 @@ var permissions = map[string]permission.Permission{
 	controlpb.RuntimeService_GetInfo_FullMethodName:         permission.RuntimeRead,
 	controlpb.RuntimeService_GetSystemInfo_FullMethodName:   permission.RuntimeRead,
 	controlpb.RuntimeService_GetMetrics_FullMethodName:      permission.RuntimeRead,
+	// The signature of the CA authorizes it.
+	controlpb.RuntimeService_UpdateRevocationList_FullMethodName: none,
+	controlpb.RuntimeService_UpdateCertificate_FullMethodName:    none,
 
 	controlpb.SessionService_OpenSession_FullMethodName:  none,
 	controlpb.SessionService_GetSession_FullMethodName:   none,

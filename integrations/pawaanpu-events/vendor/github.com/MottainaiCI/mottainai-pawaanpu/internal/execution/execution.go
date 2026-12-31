@@ -798,6 +798,17 @@ func (m *Manager) SessionEnded(sessionID string) {
 	}
 }
 
+// CancelOwners stops the executions of the owners selected by f, with any policy.
+func (m *Manager) CancelOwners(f func(owner string) bool, reason string) (n uint32) {
+	for _, e := range m.all() {
+		if f(e.Owner) && e.isRunning() {
+			e.stop(controlpb.ExecutionState_EXECUTION_STATE_CANCELLED, reason, 0)
+			n++
+		}
+	}
+	return
+}
+
 // CancelWorkspace stops the executions of a workspace and waits for them.
 func (m *Manager) CancelWorkspace(ctx context.Context, workspaceID string) error {
 	for _, e := range m.all() {

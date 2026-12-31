@@ -22,12 +22,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	RuntimeService_GetInfo_FullMethodName         = "/mottainai.pawaanpu.v1.control.RuntimeService/GetInfo"
-	RuntimeService_GetVersion_FullMethodName      = "/mottainai.pawaanpu.v1.control.RuntimeService/GetVersion"
-	RuntimeService_GetCapabilities_FullMethodName = "/mottainai.pawaanpu.v1.control.RuntimeService/GetCapabilities"
-	RuntimeService_GetSystemInfo_FullMethodName   = "/mottainai.pawaanpu.v1.control.RuntimeService/GetSystemInfo"
-	RuntimeService_GetMetrics_FullMethodName      = "/mottainai.pawaanpu.v1.control.RuntimeService/GetMetrics"
-	RuntimeService_Health_FullMethodName          = "/mottainai.pawaanpu.v1.control.RuntimeService/Health"
+	RuntimeService_GetInfo_FullMethodName              = "/mottainai.pawaanpu.v1.control.RuntimeService/GetInfo"
+	RuntimeService_GetVersion_FullMethodName           = "/mottainai.pawaanpu.v1.control.RuntimeService/GetVersion"
+	RuntimeService_GetCapabilities_FullMethodName      = "/mottainai.pawaanpu.v1.control.RuntimeService/GetCapabilities"
+	RuntimeService_GetSystemInfo_FullMethodName        = "/mottainai.pawaanpu.v1.control.RuntimeService/GetSystemInfo"
+	RuntimeService_GetMetrics_FullMethodName           = "/mottainai.pawaanpu.v1.control.RuntimeService/GetMetrics"
+	RuntimeService_Health_FullMethodName               = "/mottainai.pawaanpu.v1.control.RuntimeService/Health"
+	RuntimeService_UpdateRevocationList_FullMethodName = "/mottainai.pawaanpu.v1.control.RuntimeService/UpdateRevocationList"
+	RuntimeService_UpdateCertificate_FullMethodName    = "/mottainai.pawaanpu.v1.control.RuntimeService/UpdateCertificate"
 )
 
 // RuntimeServiceClient is the client API for RuntimeService service.
@@ -41,6 +43,13 @@ type RuntimeServiceClient interface {
 	GetMetrics(ctx context.Context, in *GetMetricsRequest, opts ...grpc.CallOption) (*GetMetricsResponse, error)
 	// Health doesn't require a session, only an authenticated client.
 	Health(ctx context.Context, in *HealthRequest, opts ...grpc.CallOption) (*HealthResponse, error)
+	// UpdateRevocationList replaces the certificates revoked by the CA that issued
+	// the certificate of the client. Only the signature of the CA authorizes it.
+	UpdateRevocationList(ctx context.Context, in *UpdateRevocationListRequest, opts ...grpc.CallOption) (*UpdateRevocationListResponse, error)
+	// UpdateCertificate extends the validity of the certificate of the server, with the
+	// same key and names. Only the signature of the CA, that must have issued also the
+	// certificate of the client, authorizes it.
+	UpdateCertificate(ctx context.Context, in *UpdateCertificateRequest, opts ...grpc.CallOption) (*UpdateCertificateResponse, error)
 }
 
 type runtimeServiceClient struct {
@@ -111,6 +120,26 @@ func (c *runtimeServiceClient) Health(ctx context.Context, in *HealthRequest, op
 	return out, nil
 }
 
+func (c *runtimeServiceClient) UpdateRevocationList(ctx context.Context, in *UpdateRevocationListRequest, opts ...grpc.CallOption) (*UpdateRevocationListResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateRevocationListResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_UpdateRevocationList_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *runtimeServiceClient) UpdateCertificate(ctx context.Context, in *UpdateCertificateRequest, opts ...grpc.CallOption) (*UpdateCertificateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateCertificateResponse)
+	err := c.cc.Invoke(ctx, RuntimeService_UpdateCertificate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // RuntimeServiceServer is the server API for RuntimeService service.
 // All implementations must embed UnimplementedRuntimeServiceServer
 // for forward compatibility.
@@ -122,6 +151,13 @@ type RuntimeServiceServer interface {
 	GetMetrics(context.Context, *GetMetricsRequest) (*GetMetricsResponse, error)
 	// Health doesn't require a session, only an authenticated client.
 	Health(context.Context, *HealthRequest) (*HealthResponse, error)
+	// UpdateRevocationList replaces the certificates revoked by the CA that issued
+	// the certificate of the client. Only the signature of the CA authorizes it.
+	UpdateRevocationList(context.Context, *UpdateRevocationListRequest) (*UpdateRevocationListResponse, error)
+	// UpdateCertificate extends the validity of the certificate of the server, with the
+	// same key and names. Only the signature of the CA, that must have issued also the
+	// certificate of the client, authorizes it.
+	UpdateCertificate(context.Context, *UpdateCertificateRequest) (*UpdateCertificateResponse, error)
 	mustEmbedUnimplementedRuntimeServiceServer()
 }
 
@@ -149,6 +185,12 @@ func (UnimplementedRuntimeServiceServer) GetMetrics(context.Context, *GetMetrics
 }
 func (UnimplementedRuntimeServiceServer) Health(context.Context, *HealthRequest) (*HealthResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Health not implemented")
+}
+func (UnimplementedRuntimeServiceServer) UpdateRevocationList(context.Context, *UpdateRevocationListRequest) (*UpdateRevocationListResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateRevocationList not implemented")
+}
+func (UnimplementedRuntimeServiceServer) UpdateCertificate(context.Context, *UpdateCertificateRequest) (*UpdateCertificateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateCertificate not implemented")
 }
 func (UnimplementedRuntimeServiceServer) mustEmbedUnimplementedRuntimeServiceServer() {}
 func (UnimplementedRuntimeServiceServer) testEmbeddedByValue()                        {}
@@ -279,6 +321,42 @@ func _RuntimeService_Health_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RuntimeService_UpdateRevocationList_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateRevocationListRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).UpdateRevocationList(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_UpdateRevocationList_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).UpdateRevocationList(ctx, req.(*UpdateRevocationListRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _RuntimeService_UpdateCertificate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateCertificateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(RuntimeServiceServer).UpdateCertificate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: RuntimeService_UpdateCertificate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(RuntimeServiceServer).UpdateCertificate(ctx, req.(*UpdateCertificateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // RuntimeService_ServiceDesc is the grpc.ServiceDesc for RuntimeService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -309,6 +387,14 @@ var RuntimeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Health",
 			Handler:    _RuntimeService_Health_Handler,
+		},
+		{
+			MethodName: "UpdateRevocationList",
+			Handler:    _RuntimeService_UpdateRevocationList_Handler,
+		},
+		{
+			MethodName: "UpdateCertificate",
+			Handler:    _RuntimeService_UpdateCertificate_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
