@@ -107,7 +107,7 @@ failure returns the same resource and doesn't start a second process.
 | Path | Content |
 |---|---|
 | `cmd/mottainai-pawaanpu` | daemon |
-| `cmd/pawaanpuctl` | command line client |
+| `cmd/pawaanpuctl` | command line client, with the terminal UI `pawaanpuctl tui` |
 | `cmd/pawaanpu-{gateway,mcp,relay,hostd}` | optional integrations |
 | `api/proto/v1` | definition of the protocol |
 | `pkg/client` | Go SDK (package `pawaanpu`) |
@@ -169,6 +169,27 @@ To use more runtimes, save every connection in a profile:
 The profiles are in `~/.config/mottainai/pawaanpuctl-profiles.yml`, with the
 paths of the certificates. The options of the command line have the precedence
 over the profile, that replaces the variables of the connection.
+
+To find an image for the virtual machines of `pawaanpu-hostd`, on the servers
+with the protocol simplestreams, and to write its flavor:
+
+    pawaanpuctl remote list
+    pawaanpuctl image list ubuntu: 24.04
+    pawaanpuctl image flavor ubuntu:24.04
+
+The remotes `images` and `ubuntu` are always available. To use another server, add it and
+write its name before the colon:
+
+    pawaanpuctl remote add myserver https://images.example.org
+    pawaanpuctl image list myserver:
+
+The added remotes are in `~/.config/mottainai/pawaanpuctl-remotes.yml`.
+
+`pawaanpu-hostd` downloads and prepares the images when it starts, and refuses the machines of
+a flavor until its image is ready (`FLAVOR_NOT_READY`, column STATE of `guest flavors`). To
+prepare them before its start, with the same user:
+
+    pawaanpu-hostd prepare -c /etc/mottainai-pawaanpu/hostd.yml
 
 The Getting Started page of the Mottainai site has the same steps with their output.
 
