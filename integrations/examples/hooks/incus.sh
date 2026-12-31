@@ -5,7 +5,15 @@ set -eu
 incus=${INCUS:-incus}
 case $PAWAANPU_ACTION in
 start) "$incus" start "$1" ;;
-stop) "$incus" stop --timeout 60 "$1" || "$incus" stop --force "$1" ;;
+stop)
+	# The stop of an ephemeral instance deletes it.
+	config=$("$incus" config show "$1")
+	if echo "$config" | grep -qx 'ephemeral: true'; then
+		echo "$1 is ephemeral: the stop would delete it" >&2
+		exit 3
+	fi
+	"$incus" stop --timeout 60 "$1" || "$incus" stop --force "$1"
+	;;
 reboot) "$incus" restart --timeout 60 "$1" ;;
 pause) "$incus" pause "$1" ;;
 resume)
