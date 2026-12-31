@@ -1,0 +1,57 @@
+version: "1"
+
+template_engine:
+  engine: mottainai
+
+projects:
+  - name: pawaanpu
+    description: Mottainai Pawaanpu on the hosts that accept SSH.
+
+    vars:
+      - envs:
+          pawaanpu_client: {{ .Values.client }}
+          # The first user ID of the isolated workspaces, the default one.
+          pawaanpu_uid_start: 1900000000
+
+    groups:
+      - name: nodes
+        description: The hosts with the daemon
+
+        hooks:
+          - event: pre-group
+            node: host
+            commands:
+              - sh ../common/pki.sh {{ .Values.client }}{{ range .Values.nodes }} {{ .name }}{{ end }}
+
+        nodes:
+{{- range $node := .Values.nodes }}
+          - name: {{ .name }}
+            endpoint: {{ .endpoint }}
+
+            hooks:
+              - event: pre-node-sync
+                commands:
+                  - rm -rf {{ .home }}/pawaanpu-setup && mkdir -m 0700 {{ .home }}/pawaanpu-setup
+              - event: post-node-sync
+                commands:
+                  - {{ with .become }}{{ . }} {{ end }}sh {{ .home }}/pawaanpu-setup/install.sh
+
+            config_templates:
+              - source: ../../common/config.yml.tmpl
+                dst: build/{{ .name }}/config.yml
+
+            sync_resources:
+              - {source: build/{{ .name }}/config.yml, dst: {{ .home }}/pawaanpu-setup/config.yml}
+              - {source: ../../common/install.sh, dst: {{ .home }}/pawaanpu-setup/install.sh}
+              - {source: ../../common/pki/ca.crt, dst: {{ .home }}/pawaanpu-setup/ca.crt}
+              - {source: ../../common/pki/{{ .name }}/server.crt, dst: {{ .home }}/pawaanpu-setup/server.crt}
+              - {source: ../../common/pki/{{ .name }}/server.key, dst: {{ .home }}/pawaanpu-setup/server.key}
+{{- if eq $.Values.source "files" }}
+{{- range $f := list "mottainai-pawaanpu" "pawaanpuctl" }}
+              - {source: {{ $.Values.programs }}/{{ $f }}, dst: {{ $node.home }}/pawaanpu-setup/{{ $f }}}
+{{- end }}
+              - {source: {{ $.Values.programs }}/contrib/systemd/mottainai-pawaanpu.service, dst: {{ .home }}/pawaanpu-setup/services/mottainai-pawaanpu.service}
+              - {source: {{ $.Values.programs }}/contrib/openrc/mottainai-pawaanpu.initd, dst: {{ .home }}/pawaanpu-setup/services/mottainai-pawaanpu.initd}
+              - {source: {{ $.Values.programs }}/contrib/openrc/mottainai-pawaanpu.confd, dst: {{ .home }}/pawaanpu-setup/services/mottainai-pawaanpu.confd}
+{{- end }}
+{{- end }}

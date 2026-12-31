@@ -1,0 +1,15 @@
+# The common name of the client that can use the nodes.
+client: alice
+# files: the programs compiled with "make build" in this repository.
+# anise: the packages, on a host with Macaroni OS.
+source: files
+programs: ../../../../..
+# Add an entry for each host.
+nodes:
+  - name: build1
+    # The connection of remotes/config.yml.
+    endpoint: build1
+    # The home of the user of the connection.
+    home: /home/admin
+    # sudo without password. Remove it if the user of the connection is root.
+    become: sudo -n

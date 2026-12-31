@@ -1,0 +1,10 @@
+# How to reach the hosts. The names are the "endpoint" of render/default.yml.
+default-remote: build1
+remotes:
+  build1:
+    host: 192.0.2.10
+    port: 22
+    protocol: tcp
+    auth_type: publickey
+    user: admin
+    privatekey_file: /home/alice/.ssh/id_ed25519
