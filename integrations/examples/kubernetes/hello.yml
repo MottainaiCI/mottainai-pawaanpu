@@ -1,0 +1,33 @@
+# Three web servers, one for each node, that answer with their name.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hello
+spec:
+  replicas: 3
+  selector:
+    matchLabels: {app: hello}
+  template:
+    metadata:
+      labels: {app: hello}
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels: {app: hello}
+      containers:
+        - name: whoami
+          image: docker.io/traefik/whoami:v1.11.0
+          ports: [{containerPort: 80}]
+---
+# Port 30080 of every node.
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello
+spec:
+  type: NodePort
+  selector: {app: hello}
+  ports: [{port: 80, nodePort: 30080}]

@@ -1,0 +1,24 @@
+# Isolation profile of the workspace that is the proxy of the cluster:
+# /etc/mottainai-pawaanpu/profiles/images.yml
+network: proxy
+proxy:
+  allow:
+    # Docker Hub, and the storage of its layers.
+    - registry-1.docker.io
+    - auth.docker.io
+    - "*.docker.com"
+    - "*.r2.cloudflarestorage.com"
+    # The components of Kubernetes, for kubeadm.
+    - registry.k8s.io
+    - "*.registry.k8s.io"
+    - "*.pkg.dev"
+    # Cilium: the images and its chart.
+    - quay.io
+    - "*.quay.io"
+    - helm.cilium.io
+    # The example with a git repository: its files and its image.
+    - github.com
+    - ghcr.io
+    - pkg-containers.githubusercontent.com
+# The socket for the machines.
+writable: [/run/k8s-proxy]

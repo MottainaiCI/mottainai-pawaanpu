@@ -1,0 +1,14 @@
+# Only the pods with the label access=hello reach the web servers.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: hello
+spec:
+  podSelector:
+    matchLabels: {app: hello}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {access: hello}
+      ports: [{port: 80}]

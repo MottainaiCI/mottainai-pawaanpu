@@ -1,0 +1,11 @@
+# The files that kubeadm writes.
+[ ! -r /var/lib/kubelet/kubeadm-flags.env ] || . /var/lib/kubelet/kubeadm-flags.env
+KUBELET_KUBECONFIG_ARGS="--bootstrap-kubeconfig=/etc/kubernetes/bootstrap-kubelet.conf --kubeconfig=/etc/kubernetes/kubelet.conf"
+KUBELET_CONFIG_ARGS="--config=/var/lib/kubelet/config.yaml"
+KUBELET_ARGS="${KUBELET_KUBEADM_ARGS}"
+output_log=/var/log/kubelet.log
+error_log=/var/log/kubelet.log
+# On the first node it starts the API: it must return also after an error.
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0

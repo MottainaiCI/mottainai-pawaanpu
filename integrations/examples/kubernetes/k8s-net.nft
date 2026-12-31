@@ -1,0 +1,38 @@
+# Firewall and NAT of the namespace k8s. Replace dns with your DNS server.
+define dns      = 10.20.0.53
+define internal = { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 }
+
+table ip k8s {
+	# To the gateway: only the proxy and ping.
+	chain input {
+		type filter hook input priority filter; policy drop;
+		ct state established,related accept
+		iifname "lo" accept
+		iifname "lan0" tcp dport 3128 accept
+		iifname "lan0" icmp type echo-request accept
+		counter reject
+	}
+
+	# From the machines to the others: DNS, and the Internet without the web sites,
+	# that are only available with the proxy.
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state established,related accept
+		iifname "lan0" oifname "wan0" ip daddr $dns meta l4proto { tcp, udp } th dport 53 accept
+		iifname "lan0" meta l4proto { tcp, udp } th dport { 80, 443 } counter reject
+		iifname "lan0" oifname "wan0" ip daddr != $internal counter accept
+		iifname "lan0" counter reject
+	}
+
+	# The machines use the gateway as DNS server.
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+		iifname "lan0" ip daddr 10.77.0.1 meta l4proto { tcp, udp } th dport 53 dnat to $dns
+	}
+
+	# What leaves has the address of the namespace.
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "wan0" ip saddr 10.77.0.0/24 counter masquerade
+	}
+}

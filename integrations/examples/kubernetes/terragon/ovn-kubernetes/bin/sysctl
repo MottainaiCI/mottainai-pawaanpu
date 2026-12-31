@@ -1,0 +1,4 @@
+#!/bin/sh
+# ovnkube writes "key = value", that the sysctl of procps 3 doesn't accept.
+[ "$1" != -w ] || { shift; set -- -w "$(echo "$*" | sed 's/ = /=/')"; }
+exec /usr/sbin/sysctl "$@"

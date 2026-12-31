@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# Scenario E: OVN needs a bridge with the card of the node, that also takes its address.
+description="Bridge of OVN with the card of the node"
+address=$(sed -n "s/ k8s-$(cut -c17 /sys/class/net/eth0/address)\$//p" /etc/hosts)
+
+depend() {
+	need net ovs-vswitchd
+	before ovn-controller kubelet
+}
+
+start() {
+	ebegin "Moving the address to br-ex"
+	ovs-vsctl --may-exist add-br br-ex -- br-set-external-id br-ex bridge-uplink eth0 \
+		-- set bridge br-ex fail-mode=standalone other-config:hwaddr="$(cat /sys/class/net/eth0/address)" \
+		-- --may-exist add-port br-ex eth0 || return 1
+	ip addr flush dev eth0
+	ip addr replace "$address/24" dev br-ex
+	ip link set br-ex up
+	ip route replace default via 10.77.0.1 dev br-ex
+	eend $?
+}

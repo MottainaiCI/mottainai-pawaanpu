@@ -1,0 +1,27 @@
+agent:
+  name: vm
+transports:
+  vsock:
+    enabled: true
+    access:
+      # Without a profile the commands administer the node.
+      isolation_allowed: [deploy, deploy-git]
+isolation_profiles:
+  # Only the API of Kubernetes, through the proxy of the daemon.
+  deploy:
+    network: proxy
+    proxy:
+      allow_private: ["10.77.0.11:6443"]
+  # Also the git repositories, for git-deploy.
+  deploy-git:
+    network: proxy
+    proxy:
+      allow: [github.com]
+      allow_private: ["10.77.0.11:6443"]
+# The machines reach the web sites only through the proxy of the host, that has its own list.
+isolation_proxy:
+  upstream: http://10.77.0.1:3128
+# The machines contain only the cluster.
+execution:
+  user: root
+  allow_root: true

@@ -1,0 +1,17 @@
+# The base of the system.
+sys-apps/baselayout sys-apps/openrc sys-fs/eudev sys-apps/kmod sys-apps/shadow sys-apps/busybox
+sys-apps/util-linux sys-apps/iproute2 sys-process/procps app-shells/bash
+sys-apps/coreutils sys-apps/grep sys-apps/sed sys-apps/gawk sys-apps/findutils app-arch/tar
+net-misc/curl app-misc/ca-certificates sys-apps/anise
+kernel-6.12/macaroni-full kernel-6.12/macaroni-initramfs
+# Kubernetes and what it needs.
+app-emulation/containerd app-emulation/runc net-misc/cni-plugins
+net-firewall/iptables net-firewall/conntrack-tools net-firewall/ebtables net-firewall/ipset net-firewall/nftables net-misc/socat sys-apps/ethtool
+sys-cluster/kubeadm sys-cluster/kubelet sys-cluster/kubectl
+sys-cluster/cilium-cli
+# The networks with OVN. Remove them if you don't use these scenarios.
+net-misc/openvswitch
+net-misc/ovn
+sys-cluster/kube-ovn
+sys-cluster/ovn-kubernetes
+sys-cluster/ovn-k8s-cni-overlay

@@ -1,0 +1,45 @@
+# Sections of the configuration of pawaanpu-hostd. There is a flavor for each node, because
+# every network card needs a different MAC address. k8s-net creates the devices k8s-tapN.
+vms:
+  max_per_user: 3 # Default 2.
+flavors:
+  k8s-1:
+    type: qemu
+    description: Node 1 of the Kubernetes cluster
+    qemu:
+      image: /var/lib/pawaanpu-hostd/images/kubernetes.qcow2
+      cpus: 2
+      memory: 1536
+      args:
+        - -netdev
+        - tap,id=lan,ifname=k8s-tap1,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=lan,mac=52:54:00:77:00:01
+  k8s-2:
+    type: qemu
+    description: Node 2 of the Kubernetes cluster
+    qemu:
+      image: /var/lib/pawaanpu-hostd/images/kubernetes.qcow2
+      cpus: 2
+      memory: 1024
+      args:
+        - -netdev
+        - tap,id=lan,ifname=k8s-tap2,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=lan,mac=52:54:00:77:00:02
+  k8s-3:
+    type: qemu
+    description: Node 3 of the Kubernetes cluster
+    qemu:
+      image: /var/lib/pawaanpu-hostd/images/kubernetes.qcow2
+      cpus: 2
+      memory: 1024
+      args:
+        - -netdev
+        - tap,id=lan,ifname=k8s-tap3,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=lan,mac=52:54:00:77:00:03
+manage:
+  access:
+    - users: [alice]
+      flavors: [k8s-1, k8s-2, k8s-3]

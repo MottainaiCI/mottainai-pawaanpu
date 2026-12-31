@@ -1,0 +1,69 @@
+# Sections of the configuration of pawaanpu-hostd, for the nodes with Macaroni OS Terragon.
+# QEMU starts the kernel: terragon.qcow2 has no bootloader. With terragon-grub.qcow2, of
+# bootloader.sh, change image and remove -kernel, -initrd and -append with their values.
+# It starts with BIOS, or with UEFI if you add for example:
+#   firmware: /usr/share/edk2-ovmf/OVMF_CODE.fd
+# k8s-net creates the devices k8s-tapN.
+vms:
+  max_per_user: 3 # Default 2.
+  max_persistent_per_user: 3 # Default 2.
+flavors:
+  terragon-1:
+    type: qemu
+    description: Node 1 of the cluster with Macaroni OS Terragon
+    qemu:
+      image: /var/lib/pawaanpu-hostd/images/terragon.qcow2
+      cpus: 2
+      memory: 2048
+      args:
+        - -kernel
+        - /var/lib/pawaanpu-hostd/images/kernel
+        - -initrd
+        - /var/lib/pawaanpu-hostd/images/initramfs
+        - -append
+        - root=/dev/vda rootfstype=ext4 console=ttyS0 net.ifnames=0 cgroup_no_v1=all
+        - -netdev
+        - tap,id=lan,ifname=k8s-tap1,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=lan,mac=52:54:00:77:00:01
+  terragon-2:
+    type: qemu
+    description: Node 2 of the cluster with Macaroni OS Terragon
+    qemu:
+      image: /var/lib/pawaanpu-hostd/images/terragon.qcow2
+      cpus: 2
+      memory: 1024
+      args:
+        - -kernel
+        - /var/lib/pawaanpu-hostd/images/kernel
+        - -initrd
+        - /var/lib/pawaanpu-hostd/images/initramfs
+        - -append
+        - root=/dev/vda rootfstype=ext4 console=ttyS0 net.ifnames=0 cgroup_no_v1=all
+        - -netdev
+        - tap,id=lan,ifname=k8s-tap2,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=lan,mac=52:54:00:77:00:02
+  terragon-3:
+    type: qemu
+    description: Node 3 of the cluster with Macaroni OS Terragon
+    qemu:
+      image: /var/lib/pawaanpu-hostd/images/terragon.qcow2
+      cpus: 2
+      memory: 1024
+      args:
+        - -kernel
+        - /var/lib/pawaanpu-hostd/images/kernel
+        - -initrd
+        - /var/lib/pawaanpu-hostd/images/initramfs
+        - -append
+        - root=/dev/vda rootfstype=ext4 console=ttyS0 net.ifnames=0 cgroup_no_v1=all
+        - -netdev
+        - tap,id=lan,ifname=k8s-tap3,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=lan,mac=52:54:00:77:00:03
+manage:
+  access:
+    - users: [alice]
+      flavors: [terragon-1, terragon-2, terragon-3]
+      persistent: [terragon-1, terragon-2, terragon-3]

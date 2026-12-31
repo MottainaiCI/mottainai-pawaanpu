@@ -1,0 +1,44 @@
+#!/bin/bash
+# Takes the place of init only in the first start, made by bootloader.sh: creates the
+# initrd for the devices of this machine, installs GRUB and turns off.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+for m in "proc /proc" "sysfs /sys" "devtmpfs /dev"; do
+	set -- $m
+	mountpoint -q "$2" || mount -t "$1" "$1" "$2"
+done
+ln -sf /proc/self/fd /dev/fd
+# Continues from a copy in memory: the disk can't be closed with a deleted file in use.
+if [ "$0" != /dev/install-bootloader ]; then
+	cp "$0" /dev/install-bootloader
+	exec /bin/bash /dev/install-bootloader
+fi
+exec > /dev/ttyS0 2>&1
+(
+	set -e
+	mount -o remount,rw /
+	mv /sbin/init.system /sbin/init
+	install -d -m 1777 /var/tmp # For dracut.
+	# GRUB brings the tools of ZFS, but not its module for the kernel.
+	mkdir -p /etc/dracut.conf.d
+	echo 'omit_dracutmodules+=" zfs "' > /etc/dracut.conf.d/nodes.conf
+	macaronictl kernel geninitrd --all --purge --boot-update
+	grub-install --target=i386-pc /dev/vda
+	# --removable: every node starts from a copy of this disk, without variables of UEFI:
+	# the firmware must find GRUB in the standard path, EFI/BOOT/BOOTX64.EFI.
+	mkfs.vfat -F 32 -n EFI /dev/vda2
+	mkdir -p /boot/efi
+	mount /boot/efi
+	grub-install --target=x86_64-efi --efi-directory=/boot/efi --removable
+	umount /boot/efi
+	macaronictl boot check
+)
+[ $? = 0 ] && r=done || r=failed
+sync
+echo "install-bootloader: $r"
+# Let the console finish: bootloader.sh looks for that line.
+sleep 1
+# Read-only file systems, then off.
+echo u > /proc/sysrq-trigger
+sleep 1
+echo o > /proc/sysrq-trigger
+sleep 60

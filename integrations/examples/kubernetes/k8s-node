@@ -1,0 +1,38 @@
+#!/bin/sh
+# Starts Kubernetes on this machine: k8s-node server|agent
+# K3S_TOKEN is the password that the nodes of the cluster share.
+set -e
+role=$1
+[ "$role" = server ] || [ "$role" = agent ] || { echo "usage: k8s-node server|agent" >&2; exit 1; }
+[ -n "$K3S_TOKEN" ] || { echo "K3S_TOKEN is missing" >&2; exit 1; }
+
+# 10.77.0.1N is the address of k8s-N, assigned by systemd-networkd.
+ip=$(ip -4 -o addr show lan0 | sed -n 's|.* inet \([0-9.]*\)/.*|\1|p')
+[ -n "$ip" ] || { echo "lan0 has no address" >&2; exit 1; }
+hostnamectl hostname "k8s-${ip#10.77.0.1}"
+
+mkdir -p /etc/rancher/k3s
+umask 077 # The token.
+{
+	echo "token: $K3S_TOKEN"
+	echo "node-ip: $ip"
+	echo "flannel-iface: lan0"
+	# On a small cluster these components aren't necessary.
+	if [ "$role" = server ]; then
+		echo "disable: [traefik, metrics-server]"
+	else
+		echo "server: https://10.77.0.11:6443"
+	fi
+} > /etc/rancher/k3s/config.yaml
+# The images arrive only through the proxy of Pawaanpu. The variables are for containerd,
+# not for the pods.
+cat > /etc/default/k3s <<EOF
+K3S_ROLE=$role
+CONTAINERD_HTTP_PROXY=http://10.77.0.1:3128
+CONTAINERD_HTTPS_PROXY=http://10.77.0.1:3128
+CONTAINERD_NO_PROXY=127.0.0.0/8,10.0.0.0/8,.svc,.cluster.local
+EOF
+
+# The service is ready when the node is connected to the cluster.
+systemctl enable k3s
+systemctl restart k3s

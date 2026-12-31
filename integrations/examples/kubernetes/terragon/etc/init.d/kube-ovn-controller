@@ -1,0 +1,24 @@
+#!/sbin/openrc-run
+# Scenario D: only on the first node.
+description="Controller of kube-ovn"
+command=/usr/bin/kube-ovn-controller
+command_args="--kubeconfig=/etc/kubernetes/admin.conf
+	--ovn-nb-addr=tcp:10.77.0.11:6641 --ovn-sb-addr=tcp:10.77.0.11:6642
+	--default-cidr=10.244.0.0/16 --default-gateway=10.244.0.1 --default-exclude-ips=10.244.0.1
+	--node-switch-cidr=100.64.0.0/16 --service-cluster-ip-range=10.96.0.0/12
+	--network-type=geneve --logtostderr=true"
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0
+output_log=/var/log/$RC_SVCNAME.log
+error_log=$output_log
+export KUBECONFIG=/etc/kubernetes/admin.conf
+export POD_NAME=$RC_SVCNAME POD_NAMESPACE=kube-system NODE_NAME=k8s-1 POD_IP=10.77.0.11 POD_IPS=10.77.0.11
+
+depend() {
+	need net ovn-central
+}
+
+start_pre() {
+	checkpath -d /var/log/kube-ovn
+}

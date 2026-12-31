@@ -1,0 +1,21 @@
+#!/sbin/openrc-run
+# Scenario E: on each node, connects the pods. It has the identity of the kubelet.
+description="Node of ovn-kubernetes"
+node=k8s-$(cut -c17 /sys/class/net/eth0/address)
+command=/usr/bin/ovnkube
+# The token is mandatory, but it's used only in unprivileged mode: here the kubeconfig is enough.
+command_args="--init-ovnkube-controller $node --init-node $node
+	--k8s-kubeconfig=/etc/kubernetes/kubelet.conf --k8s-apiserver=https://10.77.0.11:6443 --k8s-token=unused
+	--cluster-subnets=10.244.0.0/16/24 --k8s-service-cidr=10.96.0.0/12
+	--gateway-mode=shared --gateway-interface=br-ex --gateway-nexthop=10.77.0.1
+	--mtu=1400 --loglevel=2"
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0
+output_log=/var/log/$RC_SVCNAME.log
+error_log=$output_log
+export PATH=/usr/share/k8s-node/ovn-kubernetes/bin:$PATH
+
+depend() {
+	need net br-ex ovn-central ovn-controller
+}

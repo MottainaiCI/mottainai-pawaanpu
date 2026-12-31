@@ -1,0 +1,30 @@
+#!/sbin/openrc-run
+# Scenario D: on each node, connects the pods. It has the identity of the kubelet.
+description="Node daemon of kube-ovn"
+node=k8s-$(cut -c17 /sys/class/net/eth0/address)
+socket=/run/openvswitch/kube-ovn-daemon.sock
+# The socket of a previous process prevents the start.
+command=/bin/sh
+command_args="-c 'rm -f $socket; exec /usr/bin/kube-ovn-daemon
+	--kubeconfig=/etc/kubernetes/kubelet.conf
+	--ovs-socket=/run/openvswitch/db.sock --bind-socket=$socket
+	--node-switch=join --service-cluster-ip-range=10.96.0.0/12
+	--iface=eth0 --network-type=geneve --logtostderr=true'"
+command_args=$(echo $command_args)
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0
+output_log=/var/log/$RC_SVCNAME.log
+error_log=$output_log
+export KUBECONFIG=/etc/kubernetes/kubelet.conf # Also for its libraries.
+export NODE_NAME=$node POD_NAME=$RC_SVCNAME-$node POD_NAMESPACE=kube-system
+export POD_IP=$(sed -n "s/ $node\$//p" /etc/hosts) POD_IPS=$POD_IP
+
+depend() {
+	need net ovs-vswitchd ovn-controller
+}
+
+start_pre() {
+	checkpath -d /var/log/kube-ovn
+	iptables -P FORWARD ACCEPT
+}

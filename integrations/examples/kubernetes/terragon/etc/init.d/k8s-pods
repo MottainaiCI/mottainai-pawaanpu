@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+# Scenario B: the routes to the pods of the other nodes, and their exit.
+description="Routes of the pods of Kubernetes"
+pods=10.244
+n=$(cut -c17 /sys/class/net/eth0/address)
+nat="POSTROUTING -s $pods.0.0/16 ! -d $pods.0.0/16 -j MASQUERADE"
+
+depend() {
+	need net
+	before kubelet
+}
+
+start() {
+	ebegin "Adding the routes of the pods"
+	for i in 1 2 3; do
+		[ $i = "$n" ] || ip route replace $pods.$i.0/24 via 10.77.0.1$i || return 1
+	done
+	iptables -t nat -C $nat 2>/dev/null || iptables -t nat -A $nat
+	eend $?
+}
+
+stop() {
+	ebegin "Removing the routes of the pods"
+	for i in 1 2 3; do [ $i = "$n" ] || ip route del $pods.$i.0/24; done
+	iptables -t nat -D $nat
+	eend 0
+}

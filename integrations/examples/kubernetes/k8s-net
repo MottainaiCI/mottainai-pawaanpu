@@ -1,0 +1,58 @@
+#!/bin/sh
+# Network of the cluster: k8s-net [start|stop]
+#
+# The machines are on the bridge k8s-br, that has no address. Their gateway is in the
+# network namespace k8s, with the firewall and the NAT, and not in the host.
+set -e
+user=${K8S_NET_USER:-mottainai-pawaanpu} # The user of pawaanpu-hostd.
+rules=${K8S_NET_RULES:-/etc/k8s-net.nft}
+nodes="1 2 3"
+inside="nsenter --net=/run/netns/k8s"
+
+stop() {
+	for n in $nodes; do ip link del "k8s-tap$n" 2>/dev/null || true; done
+	ip link del k8s-br 2>/dev/null || true
+	# Also if a process is still in the namespace, for example socat.
+	for l in k8s-lan k8s-up; do ip link del $l 2>/dev/null || true; done
+	[ ! -e /run/netns/k8s ] || ip netns del k8s
+	nft 'table ip k8s-net; delete table ip k8s-net'
+}
+stop
+[ "${1:-start}" != stop ] || exit 0
+trap 'stop' EXIT
+
+# The bridge, and a card for each machine that pawaanpu-hostd can use without root.
+ip link add k8s-br type bridge
+ip link set k8s-br up
+for n in $nodes; do
+	ip tuntap add "k8s-tap$n" mode tap user "$user"
+	ip link set "k8s-tap$n" master k8s-br up
+done
+
+# The namespace: lan0 on the side of the machines, wan0 on that of the host.
+ip netns add k8s
+ip link add k8s-lan type veth peer name lan0 netns k8s
+ip link add k8s-up type veth peer name wan0 netns k8s
+$inside nft -f "$rules" # Before the addresses: without the rules nothing passes.
+$inside sysctl -q -w net.ipv4.ip_forward=1
+$inside ip link set lo up
+$inside ip addr add 10.77.0.1/24 dev lan0
+$inside ip link set lan0 up
+$inside ip addr add 10.77.1.2/30 dev wan0
+$inside ip link set wan0 up
+ip link set k8s-lan master k8s-br up
+ip addr add 10.77.1.1/30 dev k8s-up
+ip link set k8s-up up
+$inside ip route add default via 10.77.1.1
+
+# The host sees only 10.77.1.2, the address of the namespace.
+sysctl -q -w net.ipv4.ip_forward=1
+nft -f - <<'EOF'
+table ip k8s-net {
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		ip saddr 10.77.1.2 oifname != "k8s-up" masquerade
+	}
+}
+EOF
+trap - EXIT

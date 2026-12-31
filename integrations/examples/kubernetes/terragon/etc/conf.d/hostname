@@ -1,0 +1,2 @@
+# The number of the node is the last digit of the MAC address.
+hostname="k8s-$(cut -c17 /sys/class/net/eth0/address)"

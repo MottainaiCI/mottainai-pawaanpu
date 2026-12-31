@@ -1,0 +1,114 @@
+#!/bin/sh
+# Starts Kubernetes on this machine, and enables its services also for the next starts:
+#   k8s-node init <network>   the first node
+#   k8s-node join <network>   another node, with the command of kubeadm in $JOIN
+#   k8s-node cilium           on the first node, installs Cilium in the cluster
+# The networks are bridge, cilium, kube-ovn and ovn-kubernetes.
+set -e
+# The supervisors of the services must survive the end of the command of Pawaanpu.
+[ -n "$K8S_NODE" ] || K8S_NODE=1 exec setsid -w "$0" "$@"
+action=$1 network=$2 share=/usr/share/k8s-node
+n=$(cut -c17 /sys/class/net/eth0/address)
+ip=10.77.0.1$n pods=10.244
+if [ "$action" = cilium ]; then
+	# The chart of Cilium also arrives through the proxy of Pawaanpu.
+	export HTTPS_PROXY=http://10.77.0.1:3128 NO_PROXY=10.0.0.0/8
+	# kube-proxy remains: to replace it, Cilium needs a kernel with CONFIG_DEBUG_INFO_BTF.
+	cilium install --version 1.20.5 --set operator.replicas=1 \
+		--set kubeProxyReplacement=false --set socketLB.enabled=false \
+		--set ipam.operator.clusterPoolIPv4PodCIDRList=$pods.0.0/16
+	unset HTTPS_PROXY
+	exec cilium status --wait
+fi
+usage() { echo "usage: k8s-node init|join bridge|cilium|kube-ovn|ovn-kubernetes" >&2; exit 1; }
+case "$action" in
+	init) ;;
+	join) [ -n "$JOIN" ] || { echo "JOIN is missing" >&2; exit 1; } ;;
+	*) usage ;;
+esac
+
+# Enables the services at each start of the machine, and starts them.
+service() {
+	for s; do
+		rc-update -q add "$s" default
+		rc-service "$s" start
+	done
+}
+
+# Open vSwitch. $1 is the address of the database of OVN for this node.
+openvswitch() {
+	printf 'openvswitch\ngeneve\n' > /etc/modules-load.d/ovn.conf
+	modprobe -a openvswitch geneve
+	[ -e /var/lib/openvswitch/conf.db ] ||
+		ovsdb-tool create /var/lib/openvswitch/conf.db /usr/share/openvswitch/vswitch.ovsschema
+	service ovsdb-server
+	ovs-vsctl --no-wait init
+	echo "k8s-$n" > /etc/openvswitch/system-id.conf
+	ovs-vsctl --no-wait set Open_vSwitch . external-ids:system-id="k8s-$n" external-ids:hostname="k8s-$n" \
+		external-ids:ovn-remote="$1" external-ids:ovn-encap-type=geneve external-ids:ovn-encap-ip="$ip"
+	service ovs-vswitchd
+}
+
+case "$network" in
+	bridge)
+		# Every node has its network for the pods, and the routes to those of the others.
+		cat > /etc/cni/net.d/10-bridge.conflist <<EOF
+{"cniVersion": "0.4.0", "name": "pods", "plugins": [
+  {"type": "bridge", "bridge": "cni0", "isGateway": true, "hairpinMode": true,
+   "ipam": {"type": "host-local", "ranges": [[{"subnet": "$pods.$n.0/24"}]], "routes": [{"dst": "0.0.0.0/0"}]}},
+  {"type": "portmap", "capabilities": {"portMappings": true}}]}
+EOF
+		service k8s-pods ;;
+	cilium) service shared-mounts ;;
+	kube-ovn)
+		# One database for the cluster, on the first node.
+		openvswitch tcp:10.77.0.11:6642
+		if [ "$action" = init ]; then
+			echo "OVN_CTL_OPTS='--db-nb-addr=$ip --db-nb-create-insecure-remote=yes" \
+				"--db-sb-addr=$ip --db-sb-create-insecure-remote=yes'" > /etc/conf.d/ovn-central
+			service ovn-central
+		fi
+		cp "$share/kube-ovn/01-kube-ovn.conflist" /etc/cni/net.d/
+		service ovn-controller ;;
+	ovn-kubernetes)
+		# Each node has its database.
+		openvswitch unix:/run/ovn/ovnsb_db.sock
+		service br-ex ovn-central ovn-controller ;;
+	*) usage ;;
+esac
+rc-update -q add kubelet default
+
+if [ "$action" = join ]; then
+	$JOIN --node-name "k8s-$n"
+else
+	# kubeadm wants more memory for the first node. Without taints it also receives the pods.
+	mkdir -p /etc/kubernetes
+	cat > /etc/kubernetes/kubeadm.yml <<EOF
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: InitConfiguration
+localAPIEndpoint: {advertiseAddress: $ip}
+nodeRegistration: {name: k8s-$n, ignorePreflightErrors: [Mem], taints: []}
+---
+apiVersion: kubeadm.k8s.io/v1beta4
+kind: ClusterConfiguration
+kubernetesVersion: $(kubeadm version -o short)
+networking: {podSubnet: $pods.0.0/16}
+---
+# OpenRC doesn't have the cgroups of systemd.
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+cgroupDriver: cgroupfs
+EOF
+	kubeadm init --config /etc/kubernetes/kubeadm.yml
+	mkdir -p /root/.kube
+	cp /etc/kubernetes/admin.conf /root/.kube/config
+	[ ! -d "$share/$network" ] || kubectl apply --server-side -f "$share/$network"
+fi
+
+# The components of the network, that need the cluster.
+case "$action $network" in
+	"init kube-ovn") service kube-ovn-controller kube-ovn-daemon ;;
+	"join kube-ovn") service kube-ovn-daemon ;;
+	"init ovn-kubernetes") service ovnkube-cluster-manager ovnkube ;;
+	"join ovn-kubernetes") service ovnkube ;;
+esac

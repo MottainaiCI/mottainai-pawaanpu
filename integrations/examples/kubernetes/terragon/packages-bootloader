@@ -1,0 +1,2 @@
+# For bootloader.sh: the bootloader, and what creates the initrd and the menu.
+sys-boot-2/grub sys-fs/dosfstools sys-kernel/dracut app-admin/macaronictl

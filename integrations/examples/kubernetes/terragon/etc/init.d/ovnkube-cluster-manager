@@ -1,0 +1,17 @@
+#!/sbin/openrc-run
+# Scenario E: only on the first node, gives a network to each node.
+description="Cluster manager of ovn-kubernetes"
+command=/usr/bin/ovnkube
+command_args="--init-cluster-manager k8s-1
+	--k8s-kubeconfig=/etc/kubernetes/admin.conf --k8s-apiserver=https://10.77.0.11:6443
+	--cluster-subnets=10.244.0.0/16/24 --k8s-service-cidr=10.96.0.0/12
+	--gateway-mode=shared --loglevel=2"
+supervisor=supervise-daemon
+respawn_delay=5
+respawn_max=0
+output_log=/var/log/$RC_SVCNAME.log
+error_log=$output_log
+
+depend() {
+	need net
+}

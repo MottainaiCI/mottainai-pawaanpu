@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# Scenario C: Cilium shares its mounts with the pods. systemd does it by itself.
+description="Shared mounts and file system of eBPF"
+
+depend() {
+	need localmount
+	before containerd kubelet
+}
+
+start() {
+	ebegin "Sharing the mounts"
+	mount --make-rshared / && { mountpoint -q /sys/fs/bpf || mount -t bpf bpf /sys/fs/bpf; }
+	eend $?
+}

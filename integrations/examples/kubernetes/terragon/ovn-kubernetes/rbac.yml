@@ -1,0 +1,42 @@
+# ovnkube uses on the nodes the identity of the kubelet. From the chart of ovn-kubernetes.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ovn-host-network
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ovn-kubernetes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ovnkube-node
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, nodes, pods, services, endpoints]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [k8s.ovn.org]
+    resources: ["*"]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch, update]
+  - apiGroups: [""]
+    resources: [namespaces/status, pods/status, nodes/status]
+    verbs: [patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: ovnkube-node
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: ovnkube-node}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:nodes"}
