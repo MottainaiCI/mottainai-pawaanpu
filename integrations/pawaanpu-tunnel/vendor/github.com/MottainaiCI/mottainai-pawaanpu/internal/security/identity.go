@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/config"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/permission"
@@ -32,6 +33,11 @@ import (
 
 // Identity is an authenticated client.
 type Identity struct {
+	// Expires is the end of the certificate, zero without one: nothing of the
+	// client can last more.
+	Expires time.Time
+	chain   []*x509.Certificate
+
 	// Name is the owner of the resources: it's stable if the certificate is
 	// renewed.
 	Name string
@@ -63,7 +69,10 @@ func (i *Identity) RuntimeAdmin() bool { return i.Admin && i.Namespace == "" }
 // Policy is the authorization policy of a transport.
 type Policy struct {
 	// Namespace, optional, separates the identities of the listener.
-	Namespace  string
+	Namespace string
+	// Revocations, optional, contains the certificates not valid anymore.
+	Revocations *Revocations
+
 	access     config.AccessConfig
 	unix       bool
 	delegation []*x509.Certificate
@@ -128,11 +137,26 @@ func (p *Policy) Authenticate(ctx context.Context) (*Identity, error) {
 		return nil, status.Error(codes.Unauthenticated, "peer not available")
 	}
 	var id, prefix, key string
+	var chain []*x509.Certificate
+	var expires time.Time
 	var delegated bool
 	switch info := pr.AuthInfo.(type) {
 	case credentials.TLSInfo:
 		if len(info.State.VerifiedChains) == 0 || len(info.State.VerifiedChains[0]) == 0 {
 			return nil, status.Error(codes.Unauthenticated, "client certificate not verified")
+		}
+		// The connection could be open for a long time: what the handshake
+		// verified could be changed.
+		for _, c := range info.State.VerifiedChains {
+			if e := chainExpires(c); chain == nil || e.After(expires) {
+				chain, expires = c, e
+			}
+		}
+		if !time.Now().Before(expires) {
+			return nil, status.Error(codes.Unauthenticated, "client certificate expired")
+		}
+		if slices.ContainsFunc(info.State.VerifiedChains, p.Revocations.Revoked) {
+			return nil, status.Error(codes.Unauthenticated, "client certificate revoked")
 		}
 		leaf := info.State.VerifiedChains[0][0]
 		if leaf.Subject.CommonName == "" {
@@ -186,7 +210,8 @@ func (p *Policy) Authenticate(ctx context.Context) (*Identity, error) {
 		prefix, key = ns+"/"+prefix, ns+"/"+key
 	}
 	return &Identity{Name: prefix + id, Key: key, Admin: admin, Namespace: p.Namespace,
-		Isolation: profile, IsolationAllowed: selectable, Permissions: permissions}, nil
+		Isolation: profile, IsolationAllowed: selectable, Permissions: permissions,
+		Expires: expires, chain: chain}, nil
 }
 
 // CanUse returns true if the client can use a workspace with the isolation

@@ -44,23 +44,38 @@ func LoadYAML(file string, dst interface{}) error {
 	return nil
 }
 
+// RunFunc is a command with a configuration file.
+type RunFunc func(ctx context.Context, file string, log *slog.Logger) error
+
+// Command is another operation of a daemon, with the same options.
+type Command struct {
+	Use, Short string
+	Run        RunFunc
+}
+
 // Daemon is the command line of a daemon with a configuration file.
-func Daemon(name, short, file string, run func(ctx context.Context, file string, log *slog.Logger) error) {
+func Daemon(name, short, file string, run RunFunc, commands ...Command) {
 	logfile.HandleHangup()
 	debug, logFile := false, ""
-	cmd := &cobra.Command{Use: name, Short: "Mottainai Pawaanpu - " + short, Args: cobra.NoArgs,
-		SilenceUsage: true,
-		Version:      fmt.Sprintf("%s-g%s %s %s", version.Version, version.BuildCommit, version.BuildTime, version.BuildGoVersion),
-		RunE: func(cmd *cobra.Command, _ []string) error {
+	execute := func(run RunFunc) func(*cobra.Command, []string) error {
+		return func(cmd *cobra.Command, _ []string) error {
 			out, err := LogOutput(logFile)
 			if err != nil {
 				return err
 			}
 			return run(cmd.Context(), file, NewLogger(out, debug))
-		}}
-	cmd.Flags().StringVarP(&file, "config", "c", file, "configuration file")
-	cmd.Flags().BoolVar(&debug, "debug", false, "debug messages")
-	cmd.Flags().StringVar(&logFile, "log-file", "", "file of the logs, opened again on SIGHUP (default standard error)")
+		}
+	}
+	cmd := &cobra.Command{Use: name, Short: "Mottainai Pawaanpu - " + short, Args: cobra.NoArgs,
+		SilenceUsage: true,
+		Version:      fmt.Sprintf("%s-g%s %s %s", version.Version, version.BuildCommit, version.BuildTime, version.BuildGoVersion),
+		RunE:         execute(run)}
+	for _, c := range commands {
+		cmd.AddCommand(&cobra.Command{Use: c.Use, Short: c.Short, Args: cobra.NoArgs, RunE: execute(c.Run)})
+	}
+	cmd.PersistentFlags().StringVarP(&file, "config", "c", file, "configuration file")
+	cmd.PersistentFlags().BoolVar(&debug, "debug", false, "debug messages")
+	cmd.PersistentFlags().StringVar(&logFile, "log-file", "", "file of the logs, opened again on SIGHUP (default standard error)")
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	if cmd.ExecuteContext(ctx) != nil {

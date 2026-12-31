@@ -64,9 +64,20 @@ func StartNamed(t testing.TB, name string, ca *Runtime, modify func(*config.Conf
 	return r
 }
 
-func (r *Runtime) issue(name string, server bool) {
-	cert, key, err := r.ca.Issue(name, []string{"127.0.0.1", "::1", r.name}, server, time.Hour)
+func (r *Runtime) issue(name string, server bool) { r.IssueFor(name, server, time.Hour) }
+
+// CertificateAuthority returns the CA of the clients.
+func (r *Runtime) CertificateAuthority() *pki.CA { return r.ca }
+
+// IssueFor writes a certificate with a duration, also in place of another.
+func (r *Runtime) IssueFor(name string, server bool, d time.Duration) {
+	cert, key, err := r.ca.Issue(name, []string{"127.0.0.1", "::1", r.name}, server, d)
 	Must(r.T, err)
+	for _, f := range []string{name + ".crt", name + ".key"} {
+		if err := os.Remove(r.path(f)); err != nil && !os.IsNotExist(err) {
+			r.T.Fatal(err)
+		}
+	}
 	Must(r.T, pki.WriteFiles(r.path(name+".crt"), r.path(name+".key"), cert, key))
 }
 

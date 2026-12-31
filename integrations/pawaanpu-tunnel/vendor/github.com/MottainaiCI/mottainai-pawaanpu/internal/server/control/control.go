@@ -8,15 +8,19 @@ package control
 
 import (
 	"context"
+	"errors"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/core"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/errs"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/filesystem"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/resources"
+	"github.com/MottainaiCI/mottainai-pawaanpu/internal/security"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/server/auth"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/session"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/version"
@@ -26,6 +30,9 @@ import (
 	controlpb "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -107,12 +114,18 @@ func (s *runtimeService) GetCapabilities(context.Context, *controlpb.GetCapabili
 	return &controlpb.GetCapabilitiesResponse{Capabilities: capabilities(s.core)}, nil
 }
 
-func (s *runtimeService) GetSystemInfo(context.Context, *controlpb.GetSystemInfoRequest) (*controlpb.GetSystemInfoResponse, error) {
+func (s *runtimeService) GetSystemInfo(ctx context.Context, _ *controlpb.GetSystemInfoRequest) (*controlpb.GetSystemInfoResponse, error) {
 	host, _ := os.Hostname()
 	ans := &controlpb.GetSystemInfoResponse{Hostname: host, Os: runtime.GOOS, Arch: runtime.GOARCH,
-		Kernel: resources.Kernel(), Cpus: uint32(runtime.NumCPU())}
+		Kernel: resources.Kernel(), Cpus: uint32(runtime.NumCPU()), Load: proto.Float64(resources.Load())}
 	ans.MemoryTotal, ans.MemoryAvailable = resources.Memory()
 	ans.DiskTotal, ans.DiskAvailable = resources.Disk(s.core.Config.Agent.StateDir)
+	if auth.From(ctx).Identity.Namespace != "" {
+		return ans, nil
+	}
+	for _, i := range resources.Interfaces() {
+		ans.Interfaces = append(ans.Interfaces, &controlpb.NetworkInterface{Name: i.Name, Addresses: i.Addresses, Uplink: i.Uplink})
+	}
 	return ans, nil
 }
 
@@ -146,6 +159,45 @@ func (s *runtimeService) Health(ctx context.Context, _ *controlpb.HealthRequest)
 		ans.Status = controlpb.HealthResponse_STATUS_STOPPING
 	}
 	return ans, nil
+}
+
+func (s *runtimeService) UpdateRevocationList(ctx context.Context, req *controlpb.UpdateRevocationListRequest) (*controlpb.UpdateRevocationListResponse, error) {
+	r := s.core.Revocations
+	switch err := r.Update(auth.From(ctx).Identity, req.Crl); {
+	case errors.Is(err, security.ErrRevocationList):
+		return nil, status.Error(codes.PermissionDenied, err.Error())
+	case errors.Is(err, security.ErrOldRevocationList):
+		return nil, errs.Precondition("%s", err)
+	case err != nil:
+		return nil, err
+	}
+	// From now nobody can enter with them.
+	ans := &controlpb.UpdateRevocationListResponse{Sessions: uint32(s.core.Sessions.EndAll(r.RevokedIdentity))}
+	ans.Executions = s.core.Executions.CancelOwners(func(owner string) bool {
+		if i := strings.LastIndex(owner, "/cert:"); i >= 0 { // Of a namespace.
+			owner = owner[i+1:]
+		}
+		name, ok := strings.CutPrefix(owner, "cert:")
+		return ok && slices.Contains(req.Users, name)
+	}, "access of the user revoked")
+	return ans, nil
+}
+
+func (s *runtimeService) UpdateCertificate(ctx context.Context, req *controlpb.UpdateCertificateRequest) (*controlpb.UpdateCertificateResponse, error) {
+	files := []string{}
+	for _, p := range s.core.Config.TLSProfiles {
+		if !slices.Contains(files, p.Cert) {
+			files = append(files, p.Cert)
+		}
+	}
+	expires, err := security.RenewServerCertificate(auth.From(ctx).Identity, files, req.Certificate)
+	if errors.Is(err, security.ErrServerCertificate) {
+		return nil, status.Error(codes.PermissionDenied, err.Error())
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &controlpb.UpdateCertificateResponse{ExpiresAt: timestamppb.New(expires)}, nil
 }
 
 type sessionService struct {

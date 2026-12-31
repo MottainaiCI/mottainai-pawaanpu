@@ -37,6 +37,13 @@ func Memory() (total, available uint64) {
 	return total, available
 }
 
+// Load returns the load average of the last minute.
+func Load() float64 {
+	b, _ := os.ReadFile("/proc/loadavg")
+	n, _ := strconv.ParseFloat(strings.SplitN(string(b), " ", 2)[0], 64)
+	return n
+}
+
 // Disk returns the total and the available space of a filesystem.
 func Disk(path string) (total, available uint64) {
 	var st unix.Statfs_t

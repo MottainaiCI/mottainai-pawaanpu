@@ -129,13 +129,23 @@ func (m *Manager) Open(id security.Identity, clientName string, ttl time.Duratio
 		return nil, "", nil, errs.Exhausted("too many sessions")
 	}
 	m.sessions[s.ID] = s
-	s.expires = time.Now().Add(ttl)
-	s.timer = time.AfterFunc(ttl, func() { m.expire(s) })
+	s.expires = s.end(ttl)
+	s.timer = time.AfterFunc(security.CheckAfter(s.expires), func() { m.expire(s) })
 	tokens := m.newTokens(s)
 	info := s.info()
 	m.mu.Unlock()
 	m.publish("session.opened", s)
 	return info, renew, tokens, nil
+}
+
+// end returns when the session ends if it's renewed now, never after the
+// certificate of the client.
+func (s *Session) end(ttl time.Duration) time.Time {
+	t := time.Now().Add(ttl)
+	if e := s.Identity.Expires; !e.IsZero() && e.Before(t) {
+		return e
+	}
+	return t
 }
 
 func (s *Session) info() *Info {
@@ -213,16 +223,16 @@ func (m *Manager) Renew(id *security.Identity, sessionID, token string) (*Info, 
 		return nil, nil, errs.New(codes.Unauthenticated,
 			commonpb.ErrorReason_ERROR_REASON_SESSION_INVALID, "session not valid")
 	}
-	s.expires = time.Now().Add(s.ttl)
-	s.timer.Reset(s.ttl)
+	s.expires = s.end(s.ttl)
+	s.timer.Reset(security.CheckAfter(s.expires))
 	return s.info(), m.newTokens(s), nil
 }
 
 func (m *Manager) expire(s *Session) {
 	m.mu.Lock()
-	// The session could be renewed while the timer was fired.
-	if wait := time.Until(s.expires); wait > 0 {
-		s.timer.Reset(wait)
+	// It isn't the end yet, or the session was renewed in the meantime.
+	if time.Until(s.expires) > 0 {
+		s.timer.Reset(security.CheckAfter(s.expires))
 		m.mu.Unlock()
 		return
 	}
@@ -283,6 +293,22 @@ func (m *Manager) List(id *security.Identity) []*Info {
 	}
 	sort.Slice(ans, func(i, j int) bool { return ans[i].ID < ans[j].ID })
 	return ans
+}
+
+// EndAll ends the sessions selected by f, i.e. those of a revoked certificate.
+func (m *Manager) EndAll(f func(*security.Identity) bool) int {
+	l := []*Session{}
+	m.mu.Lock()
+	for _, s := range m.sessions {
+		if f(&s.Identity) {
+			l = append(l, s)
+		}
+	}
+	m.mu.Unlock()
+	for _, s := range l {
+		m.end(s, "session.closed")
+	}
+	return len(l)
 }
 
 func (m *Manager) Count() int {
