@@ -11,3 +11,7 @@
 # Set to yes in the images of the disposable virtual machines: the certificates
 # are those supplied by the host through the fw_cfg device of QEMU.
 #PAWAANPU_PROVISION="yes"
+
+# The limits of memory, CPU and processes are in the configuration file. With
+# OpenRC they need (cgroups v2, rc_cgroup_mode="unified" in /etc/rc.conf):
+#   execution.cgroup_parent: /sys/fs/cgroup/mottainai-pawaanpu
