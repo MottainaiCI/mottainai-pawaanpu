@@ -1,0 +1,17 @@
+# Written by the compose project: the next deployment replaces your changes.
+agent:
+  name: {{ .node.Name }}
+transports:
+  vsock:
+    enabled: false
+  tcp:
+    enabled: true
+    access:
+      allowed: [{{ .pawaanpu_client }}]
+      isolation_allowed: [closed]
+execution:
+  user: mottainai-pawaanpu
+  isolation_uid_start: {{ .pawaanpu_uid_start }}
+isolation_profiles:
+  closed:
+    network: none
