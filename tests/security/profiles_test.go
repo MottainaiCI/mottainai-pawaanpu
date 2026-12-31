@@ -10,6 +10,7 @@ package security
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -58,15 +59,22 @@ func managed(t *testing.T, more ...func(*config.Config)) (*Runtime, func(*config
 	return r, modify
 }
 
-// rootfsTar returns the archive of a rootfs with a file /version.
+// rootfsTar returns the archive of a rootfs with a file /version. It's a gzip that
+// isn't compressed: with the race detector the compression of the programs can take
+// 15 seconds, of the minute of Context.
 func rootfsTar(t *testing.T, version string) []byte {
+	t.Helper()
+	return rootfsArchive(t, version, func(w io.Writer) (io.WriteCloser, error) { return gzip.NewWriterLevel(w, gzip.NoCompression) })
+}
+
+func rootfsArchive(t *testing.T, version string, writer func(io.Writer) (io.WriteCloser, error)) []byte {
 	t.Helper()
 	dir := systemRootfs(t)
 	Must(t, os.WriteFile(filepath.Join(dir, "version"), []byte(version+"\n"), 0644))
 	Must(t, os.Lchown(filepath.Join(dir, "version"), 7, 8))
 	Must(t, os.Chmod(filepath.Join(dir, "bin/id"), 0755|os.ModeSetuid))
 	var b bytes.Buffer
-	z, err := archive.NewWriter(&b, archive.Zstd)
+	z, err := writer(&b)
 	Must(t, err)
 	Must(t, tarformers.Create(Context(t), z, dir))
 	Must(t, z.Close())
@@ -94,7 +102,8 @@ func expectCode(t *testing.T, what string, err error, code codes.Code, text stri
 }
 
 func TestProfileRootfs(t *testing.T) {
-	v1, v2 := rootfsTar(t, "v1"), rootfsTar(t, "v2")
+	v1 := rootfsArchive(t, "v1", func(w io.Writer) (io.WriteCloser, error) { return archive.NewWriter(w, archive.Zstd) })
+	v2 := rootfsTar(t, "v2")
 	r, modify := managed(t, func(c *config.Config) { c.IsolationRevisions = 0 })
 	state := r.Agent.Core().Config.Agent.StateDir
 	admin, alice := r.Client("admin"), r.Client("alice")
