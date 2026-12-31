@@ -173,7 +173,10 @@ execution:
     # terminate or keep the executions at the end of the session.
     on_session_end: terminate
     path: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-    # Directory under /sys/fs/cgroup (v2), required by the limits below.
+    # Directory under /sys/fs/cgroup (v2), required by the limits below and by those
+    # of the isolation profiles. It must be outside the cgroup of the daemon:
+    #   systemd >= 254: /sys/fs/cgroup/system.slice/mottainai-pawaanpu.service/executions
+    #   OpenRC:         /sys/fs/cgroup/mottainai-pawaanpu
     cgroup_parent: ""
     memory_limit: "0"
     cpu_limit_millis: 0

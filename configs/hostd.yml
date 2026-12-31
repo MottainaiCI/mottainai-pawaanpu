@@ -19,19 +19,30 @@ guests:
     labels: {provider: incus}
     endpoint: {transport: unix, directory: /srv/ct-1/run/mottainai-pawaanpu}
 
-# Command that writes the JSON list of the other guests:
+# Sources of the other guests. Every command writes a JSON list on the stdout:
 # [{"id": "vm-2", "labels": {}, "state": "running", "endpoint": {"transport": "vsock", "cid": 106}}]
-# state is optional: running, stopped or paused.
-# See integrations/examples/discovery.
-discovery:
-  command: []
-  interval: 30s
-  timeout: 20s
+# state is optional: running, stopped or paused. If a command fails its guests
+# remain, and the other sources aren't affected. An id is only of the first
+# source that returns it. See integrations/examples/discovery.
+discovery: []
+#  - name: incus
+#    command: [/etc/mottainai-pawaanpu/discovery/incus.py]
+#    interval: 30s
+#    timeout: 20s
+#    labels: {site: lab}     # Added to those of the guests.
+#    # Used in place of all those of the section hooks, for these guests.
+#    hooks:
+#      start: /etc/mottainai-pawaanpu/hooks/incus.sh
+#      stop: /etc/mottainai-pawaanpu/hooks/incus.sh
+#  - name: libvirt
+#    command: [/etc/mottainai-pawaanpu/discovery/libvirt.py]
+#    hooks:
+#      stop: /etc/mottainai-pawaanpu/hooks/libvirt.sh
 health_interval: 15s
 
 # Scripts that control the guests, optional. Every script receives the id of the
 # guest as argument and the variables PAWAANPU_ACTION, PAWAANPU_USER and
-# PAWAANPU_GUEST{,_STATE,_CID,_LABELS}. The same script can be used for all the
+# PAWAANPU_GUEST{,_STATE,_CID,_LABELS,_SOURCE}. The same script can be used for all the
 # actions: see integrations/examples/hooks. They need manage. The variable
 # PAWAANPU_CONFIG is the path of this file.
 hooks: {}
@@ -52,6 +63,25 @@ flavors: {}
 #    labels: {os: alpine}
 #    qemu:
 #      image: /var/lib/pawaanpu-hostd/images/pawaanpu.qcow2    # Never modified.
+#      # Or an image to download (see pawaanpuctl image), at the start of
+#      # hostd or before it with pawaanpu-hostd prepare:
+#      #image: {name: alpine, url: "https://...", sha256: "..."}
+#      # Steps executed one time by root in the image, that must have cloud-init.
+#      #setup:
+#      #  timeout: 15m
+#      #  hooks:
+#      #    # Installs what is missing of the daemon, without replacing a file:
+#      #    # /usr/bin/mottainai-pawaanpu, its user, /etc/mottainai-pawaanpu
+#      #    # (config.yml and tls), the services of systemd or OpenRC, that are
+#      #    # enabled, and on Ubuntu the package linux-modules-extra.
+#      #    - use: daemon
+#      #      # Files of the host:
+#      #      source: /usr/bin/mottainai-pawaanpu
+#      #      services: /usr/share/mottainai-pawaanpu/services
+#      #    - name: git
+#      #      unless: command -v git   # If it succeeds the hook is skipped.
+#      #      files: []        # {source: of the host, path: of the image, mode: "0644"}
+#      #      run: apk add git
 #      format: qcow2          # or raw
 #      disk: 20G              # Default: the size of the image.
 #      cpus: 2
@@ -65,16 +95,24 @@ flavors: {}
 #      # Added to those generated. {name}: name of the machine, {dir}: directory
 #      # of its files. They have the permissions of hostd.
 #      args: [-smbios, "type=1,product={name}"]
-# Limits of the machines. The temporary ones end with hostd. The persistent ones
+# Limits of the machines. The temporary ones end with hostd: if it's killed, what
+# remains of them is removed at its next start. The persistent ones
 # (see persistent in manage.access) are shut down with hostd and started again
 # with it: their disk is a complete copy of the image.
 vms: {}
 #  enabled: true  # false: the flavors are ignored and only the hooks remain.
 #  state_dir: /var/lib/pawaanpu-hostd/vms
+#  images_dir: ""   # Images downloaded or prepared. Default images, in state_dir.
 #  max: 4
 #  max_per_user: 2
-#  ttl: 1h        # Default duration.
-#  max_ttl: 8h    # Also of a renewal.
+#  # Durations of the temporary machines, i.e. 90m, 12h, 7d or 1d12h. There
+#  # isn't a maximum: a request over max_ttl or ca_validity is refused.
+#  ttl: 1h                # If the user doesn't ask for another.
+#  max_ttl: 8h            # For the creation and for each renewal.
+#  ca_validity: 30d       # Maximum life with all the renewals, at least max_ttl.
+#  # Also for the persistent machines: how long a member can remain connected
+#  # without interruptions.
+#  member_validity: 1h
 #  max_persistent: 4            # Also those stopped are counted.
 #  max_persistent_per_user: 2
 #  stop_timeout: 1m             # Then a persistent machine is interrupted.
