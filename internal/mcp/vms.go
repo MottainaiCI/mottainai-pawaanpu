@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"slices"
@@ -345,7 +346,7 @@ func (x *session) hostNames() (ans []string) {
 }
 
 func ttl(minutes uint32) (time.Duration, error) {
-	if minutes > 60*24*30 {
+	if minutes > math.MaxUint32/60 { // The host decides the maximum.
 		return 0, invalid("ttl_minutes too long")
 	}
 	return time.Duration(minutes) * time.Minute, nil
@@ -422,6 +423,9 @@ func init() {
 						}
 						m := map[string]any{"host": h.Name, "flavor": f.Name, "type": f.Type, "description": f.Description, "labels": f.Labels,
 							"arch": f.Arch, "cpus": f.CPUs, "memory_mib": f.MemoryMiB, "disk": f.Disk, "network": f.Network}
+						if f.State != "" && f.State != host.FlavorReady {
+							m["state"] = f.State // It can't be used yet.
+						}
 						if x.cfg.PersistentVMs {
 							m["persistent"], m["temporary"] = f.Persistent, !f.PersistentOnly
 						}

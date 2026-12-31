@@ -127,7 +127,7 @@ func TestEvents(t *testing.T) {
 	found := filepath.Join(t.TempDir(), "guests")
 	write := func(s string) { testutil.Must(t, os.WriteFile(found, []byte(s), 0600)) }
 	write(`[{"id":"kvm1","endpoint":{"transport":"vsock","cid":9}}]`)
-	l.cfg.Discovery.Command = []string{"cat", found}
+	l.cfg.Discovery = []Discovery{{Name: "cat", Command: []string{"cat", found}}}
 	l.start()
 	ctx := testutil.Context(t)
 	alice, bob, audit, olga := l.client("alice"), l.client("bob"), l.client("audit"), l.client("olga")

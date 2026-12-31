@@ -56,6 +56,9 @@ func wrapError(err error) error {
 
 func isCode(err error, c codes.Code) bool { return status.Code(err) == c }
 
+// IsUnimplemented returns true if the runtime is too old for the operation.
+func IsUnimplemented(err error) bool { return isCode(err, codes.Unimplemented) }
+
 // IsNotFound returns true if the resource doesn't exist or it belongs to
 // another client.
 func IsNotFound(err error) bool { return isCode(err, codes.NotFound) }

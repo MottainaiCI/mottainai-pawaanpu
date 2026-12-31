@@ -10,15 +10,12 @@ See AUTHORS and LICENSE for the license details and contributors.
 package hostd
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -34,8 +31,6 @@ import (
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/transport/unix"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/transport/vsock"
 )
-
-const maxDiscovery = 1 << 20
 
 // Guest is a runtime of the host.
 type Guest struct {
@@ -62,13 +57,9 @@ type Config struct {
 
 	Public forward.Config `yaml:"public"`
 	Guests []Guest        `yaml:"guests"`
-	// Discovery executes a command of the provider (libvirt, Incus...) that
-	// writes the JSON list of the guests on the stdout.
-	Discovery struct {
-		Command  []string      `yaml:"command"`
-		Interval time.Duration `yaml:"interval"`
-		Timeout  time.Duration `yaml:"timeout"`
-	} `yaml:"discovery"`
+	// Discovery are the sources of the other guests.
+	Discovery []Discovery `yaml:"discovery"`
+	// Hooks are for the guests of the sources without their own.
 	Hooks Hooks `yaml:"hooks"`
 	// StateDir contains the events and the guests in drain. Default
 	// /var/lib/pawaanpu-hostd.
@@ -87,6 +78,7 @@ type Config struct {
 type guest struct {
 	Guest
 	static  bool
+	source  *source  // That listed it, if any.
 	machine *machine // Only if created from a flavor.
 	healthy bool
 	err     string
@@ -101,10 +93,11 @@ type Host struct {
 
 	mu     sync.Mutex
 	guests map[string]*guest
-	derr   string            // Of the last discovery.
 	busy   map[string]string // Action in progress of the guests.
 	drains map[string]*drain // Also of guests temporarily not available.
+	images map[string]*image // Of the flavors.
 
+	sources  []*source
 	refresh  chan struct{}
 	vms      vmHost
 	events   *journal
@@ -138,12 +131,18 @@ func (g *Guest) validate() error {
 
 // Start opens the listeners.
 func Start(cfg Config, log *slog.Logger) (*Host, error) {
-	h := &Host{cfg: cfg, log: log, guests: map[string]*guest{}, busy: map[string]string{}, drains: map[string]*drain{}, refresh: make(chan struct{}, 1)}
+	h := &Host{cfg: cfg, log: log, guests: map[string]*guest{}, busy: map[string]string{}, drains: map[string]*drain{}, images: map[string]*image{}, refresh: make(chan struct{}, 1)}
 	if err := h.cfg.Manage.validate(&h.cfg.Hooks); err != nil {
 		return nil, err
 	}
 	if err := h.cfg.validateFlavors(); err != nil {
 		return nil, err
+	}
+	if err := h.cfg.validateDiscovery(); err != nil {
+		return nil, err
+	}
+	for _, d := range h.cfg.Discovery {
+		h.sources = append(h.sources, &source{Discovery: d, refresh: make(chan struct{}, 1)})
 	}
 	for _, g := range cfg.Guests {
 		if err := g.validate(); err != nil {
@@ -238,91 +237,6 @@ func dial(ctx context.Context, e registry.Endpoint, plane session.Plane) (net.Co
 	return tcp.Dial(ctx, net.JoinHostPort(e.Host, fmt.Sprint(port(8443, 8444, 8445))))
 }
 
-type limitedBuffer struct{ bytes.Buffer }
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-	if b.Len()+len(p) > maxDiscovery {
-		return 0, errors.New("output too long")
-	}
-	return b.Buffer.Write(p)
-}
-
-// Discover executes the command and replaces the guests that aren't static.
-// If it fails the guests known remain available.
-func (h *Host) Discover(ctx context.Context) error {
-	d := h.cfg.Discovery
-	timeout := d.Timeout
-	if timeout <= 0 {
-		timeout = 20 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, d.Command[0], d.Command[1:]...)
-	var out limitedBuffer
-	cmd.Stdout, cmd.WaitDelay = &out, time.Second
-	err := cmd.Run()
-	var found []Guest
-	if err == nil {
-		dec := json.NewDecoder(&out)
-		dec.DisallowUnknownFields()
-		err = dec.Decode(&found)
-	}
-	ids := map[string]bool{}
-	for _, g := range found {
-		if verr := g.validate(); verr != nil && err == nil {
-			err = verr
-		}
-		if ids[g.ID] && err == nil {
-			err = fmt.Errorf("guest %s duplicated", g.ID)
-		}
-		ids[g.ID] = true
-	}
-	h.mu.Lock()
-	h.derr = ""
-	if err != nil {
-		h.derr = err.Error()
-		h.mu.Unlock()
-		return fmt.Errorf("discovery failed: %w", err)
-	}
-	stale := []string{}
-	for id, g := range h.guests {
-		if !g.static && g.machine == nil && !ids[id] {
-			delete(h.guests, id)
-			stale = append(stale, id)
-			h.emit(g, host.Event{Type: host.GuestLost})
-		}
-	}
-	for _, g := range found {
-		old := h.guests[g.ID]
-		switch {
-		case old == nil:
-			n := &guest{Guest: g}
-			h.guests[g.ID] = n
-			h.emit(n, host.Event{Type: host.GuestDiscovered, State: n.state()})
-		case old.machine != nil: // Its id is reserved.
-		case old.static:
-			old.State = g.State
-		case old.Endpoint != g.Endpoint:
-			// I.e. the guest was restarted with another CID.
-			n := &guest{Guest: g}
-			h.guests[g.ID] = n
-			stale = append(stale, g.ID)
-			h.emit(n, host.Event{Type: host.GuestChanged, State: n.state(), Reason: "endpoint changed"})
-		default:
-			if old.state() != g.state() {
-				h.emit(old, host.Event{Type: host.GuestChanged, State: g.state(), Reason: "it was " + old.state()})
-			}
-			old.Labels, old.State = g.Labels, g.State
-		}
-	}
-	h.mu.Unlock()
-	for _, id := range stale {
-		h.log.Info("guest changed or removed", "guest", id)
-		h.public.Disconnect(id)
-	}
-	return nil
-}
-
 // Check verifies that the planes of all the guests accept connections.
 func (h *Host) Check(ctx context.Context) {
 	h.mu.Lock()
@@ -382,59 +296,55 @@ type GuestState struct {
 	Guest
 	Healthy bool `json:"healthy"`
 	Created bool `json:"created,omitempty"` // From a flavor.
+	// Source is the discovery that listed it.
+	Source string `json:"source,omitempty"`
 	// Drain is drain or drain-reboot.
 	Drain     string    `json:"drain,omitempty"`
 	Error     string    `json:"error,omitempty"`
 	CheckedAt time.Time `json:"checked_at"`
 }
 
-// State returns the guests and the error of the last discovery.
+// State returns the guests and the errors of the last discovery.
 func (h *Host) State() ([]GuestState, string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	ans := []GuestState{}
 	for _, g := range h.guests {
 		s := GuestState{Guest: g.Guest, Healthy: g.healthy, Created: g.machine != nil, Error: g.err, CheckedAt: g.checked}
+		if g.source != nil {
+			s.Source = g.source.Name
+		}
 		if d := h.drains[g.ID]; d != nil {
 			s.Drain = d.state()
 		}
 		ans = append(ans, s)
 	}
 	sort.Slice(ans, func(i, j int) bool { return ans[i].ID < ans[j].ID })
-	return ans, h.derr
+	return ans, h.discoveryError()
 }
 
 func (h *Host) loop(ctx context.Context) {
-	every := func(d, def time.Duration) time.Duration {
-		if d < time.Second {
-			return def
-		}
-		return d
+	interval := h.cfg.HealthInterval
+	if interval < time.Second {
+		interval = 15 * time.Second
 	}
-	discovery := time.NewTicker(every(h.cfg.Discovery.Interval, 30*time.Second))
-	health := time.NewTicker(every(h.cfg.HealthInterval, 15*time.Second))
-	defer discovery.Stop()
+	health := time.NewTicker(interval)
 	defer health.Stop()
-	discover := func() {
-		if len(h.cfg.Discovery.Command) == 0 {
-			return
-		}
-		if err := h.Discover(ctx); err != nil && ctx.Err() == nil {
-			h.log.Error(err.Error())
-		}
+	_ = h.Discover(ctx) // The errors are already on the log.
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	for _, s := range h.sources {
+		wg.Add(1)
+		go func() { defer wg.Done(); h.follow(ctx, s) }()
 	}
-	discover()
 	h.Check(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-discovery.C:
-			discover()
 		case <-health.C:
 			h.Check(ctx)
 		case <-h.refresh:
-			discover()
 			h.Check(ctx)
 		}
 	}
@@ -451,6 +361,9 @@ func Run(ctx context.Context, file string, log *slog.Logger) error {
 		return err
 	}
 	cfg.Public.Defaults()
+	if cfg.VMs.StateDir == "" { // To clean it also without flavors.
+		cfg.VMs.StateDir = defaultVMs
+	}
 	h, err := Start(cfg, log)
 	if err != nil {
 		return err
@@ -458,7 +371,7 @@ func Run(ctx context.Context, file string, log *slog.Logger) error {
 	defer h.Close()
 	_, stop, err := cmdutil.Status(cfg.Status, func() interface{} {
 		guests, derr := h.State()
-		return map[string]interface{}{"guests": guests, "discovery_error": derr, "planes": h.public.Stats()}
+		return map[string]interface{}{"guests": guests, "discovery": h.Sources(), "discovery_error": derr, "planes": h.public.Stats()}
 	})
 	if err != nil {
 		return err

@@ -55,6 +55,24 @@ func (p *profile) fields() map[string]*string {
 // files returns the fields with a path.
 func (p *profile) files() []*string { return []*string{&p.Cert, &p.Key, &p.CA} }
 
+// resolve completes the paths of a file written by hand.
+func (p *profile) resolve(file string) error {
+	for _, f := range p.files() {
+		switch {
+		case *f == "":
+		case strings.HasPrefix(*f, "~/"):
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			*f = filepath.Join(home, (*f)[2:])
+		case !filepath.IsAbs(*f):
+			*f = filepath.Join(filepath.Dir(file), *f)
+		}
+	}
+	return nil
+}
+
 func (p *profile) validate() error {
 	if p.Endpoint == "" && p.Host == "" {
 		return errors.New("the endpoint or the option --host is mandatory")
@@ -120,8 +138,10 @@ func (o *options) loadProfiles() (*profiles, string, error) {
 }
 
 // save replaces the file, readable only by the user.
-func (p *profiles) save(file string) error {
-	data, err := yaml.Marshal(p)
+func (p *profiles) save(file string) error { return saveYAML(file, p) }
+
+func saveYAML(file string, v any) error {
+	data, err := yaml.Marshal(v)
 	if err != nil {
 		return err
 	}
@@ -132,7 +152,7 @@ func (p *profiles) save(file string) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(file), ".profiles-*") // Mode 0600.
+	tmp, err := os.CreateTemp(filepath.Dir(file), ".pawaanpuctl-*") // Mode 0600.
 	if err != nil {
 		return err
 	}
@@ -153,7 +173,7 @@ func (o *options) useProfile(cmd *cobra.Command) error {
 	}
 	for c := cmd; c != nil; c = c.Parent() {
 		switch c.Name() {
-		case "profile", "pki", "completion", "help": // Without a connection.
+		case "profile", "pki", "completion", "help", "tui", "remote", "image": // Without a connection, or with its own.
 			return nil
 		}
 	}
@@ -165,18 +185,8 @@ func (o *options) useProfile(cmd *cobra.Command) error {
 	if !ok {
 		return fmt.Errorf("profile %q not found in %s", o.profile, file)
 	}
-	for _, f := range p.files() { // Files written by hand.
-		switch {
-		case *f == "":
-		case strings.HasPrefix(*f, "~/"):
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return err
-			}
-			*f = filepath.Join(home, (*f)[2:])
-		case !filepath.IsAbs(*f):
-			*f = filepath.Join(filepath.Dir(file), *f)
-		}
+	if err := p.resolve(file); err != nil {
+		return err
 	}
 	flags := cmd.Flags()
 	if flags.Changed("endpoint") {

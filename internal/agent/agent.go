@@ -125,7 +125,11 @@ func (a *Agent) tls(name string, access config.AccessConfig) (credentials.Transp
 		return nil, nil, fmt.Errorf("tls_profiles.%s: %w", name, err)
 	}
 	policy, err := security.NewPolicy(a.cfg, access, false, delegation)
-	return credentials.NewTLS(c), policy, err
+	if err != nil {
+		return nil, nil, err
+	}
+	policy.Revocations = a.core.Revocations
+	return security.CloseExpired(credentials.NewTLS(c)), policy, nil
 }
 
 func port(p config.PlanePorts, plane session.Plane) uint32 {

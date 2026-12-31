@@ -178,7 +178,7 @@ func (m *Manage) auditor(user, guest string) bool {
 func (h *Host) supported(g *guest) []string {
 	switch {
 	case g.machine == nil:
-		return append(h.cfg.Hooks.available(), drainActions...)
+		return append(h.hooksOf(g).available(), drainActions...)
 	case g.machine.persistent:
 		return append([]string{"start", "stop", "reboot"}, drainActions...)
 	}
@@ -241,7 +241,7 @@ func (h *Host) hook(ctx context.Context, id, action, user string) error {
 	case g.machine != nil:
 		h.mu.Unlock()
 		return &apiError{http.StatusNotImplemented, "NOT_AVAILABLE", "the hooks aren't available for the machines created from a flavor"}
-	case h.cfg.Hooks.script(action) == "":
+	case h.hooksOf(g).script(action) == "":
 		h.mu.Unlock()
 		return &apiError{http.StatusNotImplemented, "NOT_AVAILABLE", "the host doesn't define the hook " + action}
 	case h.busy[id] == "" && len(h.busy) >= maxHooks:
@@ -249,7 +249,7 @@ func (h *Host) hook(ctx context.Context, id, action, user string) error {
 		return &apiError{http.StatusServiceUnavailable, "UNAVAILABLE", "too many operations in progress"}
 	}
 	release, err := h.reserve(id, action)
-	guest := g.Guest
+	guest, src, scripts, name := g.Guest, g.source, h.hooksOf(g), ""
 	h.mu.Unlock()
 	if err != nil {
 		return err
@@ -257,21 +257,25 @@ func (h *Host) hook(ctx context.Context, id, action, user string) error {
 	defer func() {
 		release()
 		// The new state is visible without waiting for the next interval.
-		select {
-		case h.refresh <- struct{}{}:
-		default:
+		if src != nil {
+			signal(src.refresh)
+		} else {
+			signal(h.refresh)
 		}
 	}()
+	if src != nil {
+		name = src.Name
+	}
 
 	// An operation interrupted halfway would leave the guest in an unknown
 	// state: it doesn't depend on the connection of the client.
 	labels, _ := json.Marshal(guest.Labels)
 	env := append(os.Environ(), "PAWAANPU_CONFIG="+h.cfg.file, "PAWAANPU_ACTION="+action, "PAWAANPU_GUEST="+id, "PAWAANPU_USER="+user,
-		"PAWAANPU_GUEST_STATE="+guest.State, "PAWAANPU_GUEST_LABELS="+string(labels))
+		"PAWAANPU_GUEST_STATE="+guest.State, "PAWAANPU_GUEST_LABELS="+string(labels), "PAWAANPU_GUEST_SOURCE="+name)
 	if guest.Endpoint.CID != 0 {
 		env = append(env, fmt.Sprintf("PAWAANPU_GUEST_CID=%d", guest.Endpoint.CID))
 	}
-	out, err := hooks.Run(context.WithoutCancel(ctx), h.cfg.Hooks.Timeout, env, h.cfg.Hooks.script(action), id)
+	out, err := hooks.Run(context.WithoutCancel(ctx), scripts.Timeout, env, scripts.script(action), id)
 	if err == nil {
 		return nil
 	}
@@ -336,6 +340,7 @@ func (h *Host) manageHandler() http.Handler {
 	})
 	mux.HandleFunc("GET /v1/guests", func(w http.ResponseWriter, r *http.Request) {
 		ans := []*host.Guest{}
+		h.readSystems(r.Context(), h.user(r))
 		guests, _ := h.State()
 		for _, g := range guests {
 			if m, ok, _ := h.describe(h.user(r), g.ID, nil); ok {
@@ -447,7 +452,7 @@ func (h *Host) manageHandler() http.Handler {
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.user(r) == "" {
-			fail(w, &apiError{http.StatusUnauthorized, "UNAUTHENTICATED", "certificate without a name"})
+			fail(w, &apiError{http.StatusUnauthorized, "UNAUTHENTICATED", "certificate without a name, or expired"})
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -460,7 +465,11 @@ func (h *Host) user(r *http.Request) string {
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
 		return ""
 	}
-	name := r.TLS.VerifiedChains[0][0].Subject.CommonName
+	leaf := r.TLS.VerifiedChains[0][0]
+	if !time.Now().Before(leaf.NotAfter) { // On a connection still open.
+		return ""
+	}
+	name := leaf.Subject.CommonName
 	for _, c := range r.TLS.VerifiedChains {
 		for _, ca := range h.cfg.Manage.delegation {
 			if slices.ContainsFunc(c[1:], ca.Equal) {

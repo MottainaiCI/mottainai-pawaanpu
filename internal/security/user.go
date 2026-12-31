@@ -33,10 +33,13 @@ func (r *RunAs) Credential() *syscall.Credential {
 	return &syscall.Credential{Uid: r.UID, Gid: r.GID, Groups: r.Groups}
 }
 
+// Privileged returns true if the daemon can use another user for the processes.
+func Privileged() bool { return os.Geteuid() == 0 }
+
 // ResolveRunAs returns the user of the processes. If the daemon isn't root
 // they have the same user of the daemon.
 func ResolveRunAs(spec string, allowRoot bool) (*RunAs, error) {
-	if os.Geteuid() != 0 {
+	if !Privileged() {
 		ans := &RunAs{UID: uint32(os.Geteuid()), GID: uint32(os.Getegid()), Home: "/"}
 		if u, err := user.LookupId(strconv.Itoa(os.Geteuid())); err == nil {
 			ans.Name, ans.Home = u.Username, u.HomeDir

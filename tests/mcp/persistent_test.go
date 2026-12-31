@@ -38,7 +38,7 @@ func TestPersistentMachines(t *testing.T) {
 	rt := Start(t, nil)
 	cert, certKey := rt.ServerFiles()
 	flavor := func() *hostd.Flavor {
-		return &hostd.Flavor{Type: "qemu", QEMU: &vm.QEMU{Image: filepath.Join(dir, "base.img"), Format: "raw", Accel: "tcg", Transport: "tcp",
+		return &hostd.Flavor{Type: "qemu", QEMU: &vm.QEMU{Image: vm.Image{Path: filepath.Join(dir, "base.img")}, Format: "raw", Accel: "tcg", Transport: "tcp",
 			Qemu: filepath.Join(dir, "qemu")}}
 	}
 	h, err := hostd.Start(hostd.Config{StateDir: t.TempDir(), Public: forward.Config{Address: "127.0.0.1", MaxConnections: 50, MaxConnectionsPerRuntime: 20},

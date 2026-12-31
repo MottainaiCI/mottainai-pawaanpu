@@ -86,7 +86,7 @@ func TestDiscovery(t *testing.T) {
 	rt := testutil.StartNamed(t, "vm-1", nil, nil)
 	file := filepath.Join(t.TempDir(), "guests.json")
 	cfg := Config{Guests: []Guest{{ID: "static", Endpoint: tcpEndpoint(rt)}}}
-	cfg.Discovery.Command = []string{"cat", file}
+	cfg.Discovery = []Discovery{{Name: "cat", Command: []string{"cat", file}}}
 	h := newHost(t, cfg)
 	set := func(s string) error {
 		testutil.Must(t, os.WriteFile(file, []byte(s), 0644))

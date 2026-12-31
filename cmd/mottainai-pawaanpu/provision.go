@@ -7,6 +7,8 @@ package main
 
 import (
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/MottainaiCI/mottainai-pawaanpu/internal/security"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/pki"
 )
 
@@ -38,6 +41,14 @@ func provision(source, target string) (bool, error) {
 	}
 	if _, err := tls.X509KeyPair(files["server.crt"], files["server.key"]); err != nil {
 		return false, fmt.Errorf("invalid certificate of the server: %w", err)
+	}
+	// The host could have renewed it after the boot: that of the boot, installed again
+	// with a restart of the service, ends before.
+	if l, err := pki.LoadCertificates(filepath.Join(target, "server.crt")); err == nil {
+		b, _ := pem.Decode(files["server.crt"])
+		if c, err := x509.ParseCertificate(b.Bytes); err == nil && security.SameServer(l[0], c) && l[0].NotAfter.After(c.NotAfter) {
+			delete(files, "server.crt")
+		}
 	}
 	if err := os.MkdirAll(target, 0700); err != nil {
 		return false, err

@@ -23,21 +23,23 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/MottainaiCI/mottainai-pawaanpu/internal/duration"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/integration"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/security"
+	pawaanpu "github.com/MottainaiCI/mottainai-pawaanpu/pkg/client"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/integration/host"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/integration/registry"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/vm"
 )
 
 const (
-	minTTL      = time.Minute
-	maxLifetime = 29 * 24 * time.Hour // Lower than the validity of the certificates.
-	keepFailed  = 5 * time.Minute     // The error remains visible.
-	maxMembers  = 32
-	// The daemon of the machine can't know that a member was removed: its
-	// certificate must expire. A client asks for a new one for every connection.
-	memberValidity = time.Hour
+	minTTL     = time.Minute
+	keepFailed = 5 * time.Minute // The error remains visible.
+	maxMembers = 32
+	// clockMargin is how much the certificate of a machine lasts more than the
+	// machine: the clocks of the clients could be different.
+	clockMargin       = 5 * time.Minute
+	defaultCAValidity = 30 * 24 * time.Hour
 )
 
 // FlavorQEMU is the only type of flavor available.
@@ -57,12 +59,21 @@ type Flavor struct {
 type VMs struct {
 	// Enabled false blocks the creation and the removal of the machines: the
 	// flavors are ignored. Default true.
-	Enabled    *bool         `yaml:"enabled"`
-	StateDir   string        `yaml:"state_dir"`    // Disks of the machines.
-	Max        int           `yaml:"max"`          // Default 4.
-	MaxPerUser int           `yaml:"max_per_user"` // Default 2.
-	TTL        time.Duration `yaml:"ttl"`          // Default 1h.
-	MaxTTL     time.Duration `yaml:"max_ttl"`      // Default 8h, also of a renewal.
+	Enabled    *bool  `yaml:"enabled"`
+	StateDir   string `yaml:"state_dir"`    // Disks of the machines.
+	ImagesDir  string `yaml:"images_dir"`   // Images downloaded or prepared. Default images, in state_dir.
+	Max        int    `yaml:"max"`          // Default 4.
+	MaxPerUser int    `yaml:"max_per_user"` // Default 2.
+	// The durations accept also the days, i.e. 7d. There isn't a maximum: the
+	// administrator decides it.
+	TTL    duration.Duration `yaml:"ttl"`     // Default 1h.
+	MaxTTL duration.Duration `yaml:"max_ttl"` // Default 8h, for the creation and for each renewal.
+	// CAValidity is the maximum life of a temporary machine, with all its
+	// renewals. Default 30d, or max_ttl if it's greater.
+	CAValidity duration.Duration `yaml:"ca_validity"`
+	// MemberValidity is the duration of the certificate of a member, renewed by
+	// each new connection. Default 1h.
+	MemberValidity duration.Duration `yaml:"member_validity"`
 	// The persistent machines have their own limits. Also those stopped are
 	// counted: they use the disk.
 	MaxPersistent        int `yaml:"max_persistent"`          // Default 4.
@@ -71,6 +82,8 @@ type VMs struct {
 	// before it's interrupted. Default 1m.
 	StopTimeout time.Duration `yaml:"stop_timeout"`
 }
+
+const defaultVMs = "/var/lib/pawaanpu-hostd/vms"
 
 func (c *Config) validateFlavors() error {
 	if c.VMs.Enabled != nil && !*c.VMs.Enabled {
@@ -81,7 +94,10 @@ func (c *Config) validateFlavors() error {
 	}
 	v := &c.VMs
 	if v.StateDir == "" {
-		v.StateDir = "/var/lib/pawaanpu-hostd/vms"
+		v.StateDir = defaultVMs
+	}
+	if v.ImagesDir == "" {
+		v.ImagesDir = filepath.Join(v.StateDir, "images")
 	}
 	if v.Max == 0 {
 		v.Max = 4
@@ -99,22 +115,34 @@ func (c *Config) validateFlavors() error {
 		v.StopTimeout = time.Minute
 	}
 	if v.MaxTTL == 0 {
-		v.MaxTTL = 8 * time.Hour
+		v.MaxTTL = duration.Duration(8 * time.Hour)
 	}
 	if v.TTL == 0 {
-		v.TTL = min(time.Hour, v.MaxTTL)
+		v.TTL = min(duration.Duration(time.Hour), v.MaxTTL)
+	}
+	if v.CAValidity == 0 {
+		v.CAValidity = max(duration.Duration(defaultCAValidity), v.MaxTTL)
+	}
+	if v.MemberValidity == 0 {
+		v.MemberValidity = duration.Duration(time.Hour)
 	}
 	switch {
 	case c.Manage.Address == "":
 		return errors.New("the flavors need manage.address")
 	case !filepath.IsAbs(v.StateDir):
 		return errors.New("vms.state_dir must be absolute")
+	case !filepath.IsAbs(v.ImagesDir):
+		return errors.New("vms.images_dir must be absolute")
 	case v.Max < 0 || v.MaxPerUser < 0 || v.MaxPersistent < 0 || v.MaxPersistentPerUser < 0:
 		return errors.New("vms: the limits of the machines can't be negative")
 	case v.StopTimeout < time.Second:
 		return errors.New("vms: stop_timeout must be at least 1s")
-	case v.TTL < minTTL || v.TTL > v.MaxTTL || v.MaxTTL > maxLifetime:
-		return fmt.Errorf("vms: ttl must be between %s and max_ttl, that is at most %s", minTTL, maxLifetime)
+	case v.TTL < duration.Duration(minTTL) || v.TTL > v.MaxTTL:
+		return fmt.Errorf("vms: ttl must be between %s and max_ttl (%s)", duration.Format(minTTL), v.MaxTTL)
+	case v.CAValidity < v.MaxTTL:
+		return fmt.Errorf("vms: ca_validity (%s) must be at least max_ttl (%s)", v.CAValidity, v.MaxTTL)
+	case v.MemberValidity < duration.Duration(minTTL):
+		return fmt.Errorf("vms: member_validity must be at least %s", duration.Format(minTTL))
 	}
 	for name, f := range c.Flavors {
 		err := func() error {
@@ -139,17 +167,28 @@ func (c *Config) validateFlavors() error {
 					return err
 				}
 			}
-			i, err := os.Open(f.QEMU.Image)
-			if err != nil {
-				return err
+			if filepath.IsAbs(f.QEMU.Firmware) {
+				if _, err := os.Stat(f.QEMU.Firmware); err != nil {
+					return err
+				}
 			}
-			return i.Close()
+			return c.images().Check(map[string]*vm.QEMU{name: f.QEMU})
 		}()
 		if err != nil {
 			return fmt.Errorf("flavor %s: %w", name, err)
 		}
 	}
-	return nil
+	return c.images().Check(c.machines())
+}
+
+func (c *Config) images() *vm.Images { return &vm.Images{Dir: c.VMs.ImagesDir} }
+
+func (c *Config) machines() map[string]*vm.QEMU {
+	ans := map[string]*vm.QEMU{}
+	for name, f := range c.Flavors {
+		ans[name] = f.QEMU
+	}
+	return ans
 }
 
 // machine is a guest created from a flavor.
@@ -165,9 +204,13 @@ type machine struct {
 	life             sync.Mutex         // Held during start, stop and removal. Before that of the host.
 
 	persistent bool
-	stored     bool        // Its state is on the disk.
-	stopped    bool        // By a user or by its system.
+	stored     bool // Persistent, and completely created.
+	recorded   bool // Temporary, with its state on the disk.
+	stopped    bool // By a user or by its system.
+	system     system
 	warned     *vm.Machine // The expiration of its certificates was reported.
+	access     access
+	updating   sync.Mutex // Held while a list or a certificate is sent: the machine wants them in order.
 }
 
 func newMachine(flavor, owner string) *machine {
@@ -214,12 +257,20 @@ type vmHost struct {
 }
 
 func (h *Host) startVMs() error {
+	if h.cfg.VMs.StateDir != "" {
+		h.cleanVMs()
+	}
 	if len(h.cfg.Flavors) > 0 {
 		if err := os.MkdirAll(h.cfg.VMs.StateDir, 0700); err != nil {
 			return err
 		}
-		vm.Clean(h.cfg.VMs.StateDir) // Of a daemon killed.
+		images := h.cfg.images()
+		images.Log = func(s string) { h.log.Info(s) }
+		if err := images.Prune(h.cfg.machines()); err != nil {
+			h.log.Warn("error on remove the images not used", "error", err)
+		}
 		h.loadVMs()
+		h.prepareImages()
 	} else if l, _ := filepath.Glob(filepath.Join(h.cfg.VMs.StateDir, persistentDir, "*", machineFile)); h.cfg.VMs.StateDir != "" && len(l) > 0 {
 		h.log.Warn("the machines aren't enabled: the persistent ones aren't started", "machines", len(l))
 	}
@@ -329,11 +380,11 @@ func (h *Host) vmsEnabled() error {
 func (h *Host) ttl(seconds uint32) (time.Duration, error) {
 	d := time.Duration(seconds) * time.Second
 	if d == 0 {
-		return h.cfg.VMs.TTL, nil
+		return time.Duration(h.cfg.VMs.TTL), nil
 	}
-	if d < minTTL || d > h.cfg.VMs.MaxTTL {
-		return 0, &apiError{http.StatusBadRequest, "INVALID_ARGUMENT", fmt.Sprintf("ttl_seconds must be between %.0f and %.0f",
-			minTTL.Seconds(), h.cfg.VMs.MaxTTL.Seconds())}
+	if d < minTTL || d > time.Duration(h.cfg.VMs.MaxTTL) {
+		return 0, &apiError{http.StatusBadRequest, "INVALID_ARGUMENT", fmt.Sprintf("the duration must be between %s and %s",
+			duration.Format(minTTL), h.cfg.VMs.MaxTTL)}
 	}
 	return d, nil
 }
@@ -371,7 +422,7 @@ func (h *Host) createVM(user string, r host.Create) (string, error) {
 	labels["flavor"] = r.Flavor
 
 	m := newMachine(r.Flavor, user)
-	m.persistent, m.qemu = r.Persistent, *f.QEMU
+	m.persistent = r.Persistent
 	for _, u := range r.Members {
 		if err := m.add(u); err != nil {
 			return "", err
@@ -382,6 +433,15 @@ func (h *Host) createVM(user string, r host.Create) (string, error) {
 	defer h.mu.Unlock()
 	if h.vms.ctx.Err() != nil {
 		return "", &apiError{http.StatusServiceUnavailable, "UNAVAILABLE", "the host daemon is stopping"}
+	}
+	if i := h.images[r.Flavor]; i.state != host.FlavorReady {
+		msg := "the image of the flavor " + r.Flavor + " is being prepared: retry later"
+		if i.state == host.FlavorFailed {
+			msg = "the image of the flavor " + r.Flavor + " isn't available: the details are in the log of the host"
+		}
+		return "", &apiError{http.StatusServiceUnavailable, "FLAVOR_NOT_READY", msg}
+	} else {
+		m.qemu = i.qemu
 	}
 	total, own := 0, 0
 	for _, g := range h.guests {
@@ -438,7 +498,21 @@ func (h *Host) bootVM(g *guest, create bool, user, reason string) error {
 	if create {
 		f = vm.Create
 	}
+	var expires, caExpires time.Time
+	if !m.persistent {
+		expires, caExpires = m.expires.Add(clockMargin), h.maxExpires(m).Add(clockMargin)
+	}
 	v, err := f(ctx, vm.Options{Definition: &vm.Definition{QEMU: m.qemu}, Dir: h.vmsDir(m), ID: g.ID, ServerName: g.ID, Persistent: m.persistent,
+		Expires: expires, CAExpires: caExpires,
+		Created: func(string) error {
+			if m.persistent { // Without its state it isn't complete.
+				return nil
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			m.recorded = true
+			return h.save(g)
+		},
 		Report: func(s string) { log.Warn(s) }})
 	h.mu.Lock()
 	if err == nil && create && m.persistent {
@@ -523,6 +597,9 @@ func (h *Host) describe(user, id string, key crypto.PublicKey) (*host.Guest, boo
 		return nil, false, nil
 	}
 	ans := &host.Guest{ID: id, Labels: g.Labels, State: g.State, Healthy: g.healthy, Actions: []string{}}
+	if g.source != nil {
+		ans.Source = g.source.Name
+	}
 	if d := h.drains[id]; d != nil && g.running() {
 		n := h.public.Active(id)
 		ans.State, ans.Connections = d.state(), &n
@@ -544,6 +621,9 @@ func (h *Host) describe(user, id string, key crypto.PublicKey) (*host.Guest, boo
 	if expires := m.expires; !expires.IsZero() {
 		ans.ExpiresAt = &expires
 	}
+	if m.vm != nil && m.system.vm == m.vm && g.running() {
+		ans.System = m.system.declared
+	}
 	ans.Shared = shared
 	if owned || shared {
 		ans.Members = slices.Clone(m.members)
@@ -563,11 +643,13 @@ func (h *Host) describe(user, id string, key crypto.PublicKey) (*host.Guest, boo
 	if !owned && !shared || key == nil || m.vm == nil {
 		return ans, true, nil
 	}
-	valid := time.Duration(0)
+	var cert []byte
+	var err error
 	if shared {
-		valid = memberValidity
+		cert, err = m.access.permit(m.vm, user, key, time.Duration(h.cfg.VMs.MemberValidity))
+	} else {
+		cert, err = m.vm.Permit(identity(user), key, 0)
 	}
-	cert, err := m.vm.Permit(identity(user), key, valid)
 	if err != nil {
 		return nil, false, err
 	}
@@ -596,32 +678,52 @@ func (h *Host) shareVM(user, id, member string, add bool) error {
 		return err
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	g, err := h.owned(user, id)
 	if err != nil {
+		h.mu.Unlock()
 		return err
 	}
+	m := g.machine
+	previous := slices.Clone(m.members)
 	if add {
-		if g.machine.member(member) {
+		defer h.mu.Unlock()
+		if m.member(member) {
 			return nil
 		}
-		if err := g.machine.add(member); err != nil {
+		if err := m.add(member); err != nil {
 			return err
 		}
-		_ = h.save(g)
+		if h.save(g) != nil {
+			m.members = previous
+			return errNotSaved(id)
+		}
 		h.emit(g, host.Event{Type: host.VMShared, Actor: user, Member: member})
 		return nil
 	}
-	i := slices.Index(g.machine.members, member)
-	if i < 0 {
+	if !m.member(member) {
+		h.mu.Unlock()
 		return &apiError{http.StatusNotFound, "NOT_FOUND", "the machine isn't shared with " + member}
 	}
-	g.machine.members = slices.Delete(g.machine.members, i, i+1)
-	_ = h.save(g)
-	h.emit(g, host.Event{Type: host.VMUnshared, Actor: user, Member: member})
+	m.members = slices.DeleteFunc(m.members, func(s string) bool { return s == member })
+	if h.save(g) != nil { // Otherwise the user would return at the next start.
+		m.members = previous
+		h.mu.Unlock()
+		return errNotSaved(id)
+	}
+	v := m.vm
+	h.mu.Unlock()
+	reason := h.revoke(id, m, v, member)
+	h.emit(g, host.Event{Type: host.VMUnshared, Actor: user, Member: member, Reason: reason})
 	return nil
 }
 
+// maxExpires returns the end of the CA of a temporary machine.
+func (h *Host) maxExpires(m *machine) time.Time {
+	return m.created.Add(time.Duration(h.cfg.VMs.CAValidity))
+}
+
+// renewVM moves the expiration of a temporary machine and of its certificate. The
+// machine must confirm it: otherwise it would be active but not reachable.
 func (h *Host) renewVM(user, id string, seconds uint32) error {
 	if err := h.vmsEnabled(); err != nil {
 		return err
@@ -631,19 +733,51 @@ func (h *Host) renewVM(user, id string, seconds uint32) error {
 		return err
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	g, err := h.owned(user, id)
 	if err != nil {
+		h.mu.Unlock()
 		return err
 	}
-	if g.machine.persistent {
-		return &apiError{http.StatusConflict, "FAILED_PRECONDITION", "a persistent machine doesn't expire"}
+	m, v := g.machine, g.machine.vm
+	h.mu.Unlock()
+	conflict := func(s string) error { return &apiError{http.StatusConflict, "FAILED_PRECONDITION", s} }
+	if m.persistent {
+		return conflict("a persistent machine doesn't expire")
 	}
+	if v == nil {
+		return conflict("the machine isn't running")
+	}
+	m.updating.Lock()
+	defer m.updating.Unlock()
 	expires := time.Now().Add(ttl)
-	if limit := g.machine.created.Add(maxLifetime); expires.After(limit) {
-		expires = limit
+	if limit := h.maxExpires(m); expires.After(limit) {
+		return conflict(fmt.Sprintf("the machine can't live after %s, the end of its CA (vms.ca_validity %s): use a shorter duration or create another machine",
+			limit.UTC().Format(time.RFC3339), h.cfg.VMs.CAValidity))
 	}
-	g.machine.expires = expires
+	err = v.RenewServer(expires.Add(clockMargin), func(der []byte) error {
+		return h.update(v, func(ctx context.Context, r *pawaanpu.Client) error {
+			_, err := r.Runtime.UpdateCertificate(ctx, der)
+			return err
+		})
+	})
+	if err != nil {
+		h.log.Error("the machine didn't renew its certificate", "guest", id, "error", err)
+		if pawaanpu.IsUnimplemented(err) {
+			return conflict("the daemon of the machine can't renew its certificate: update mottainai-pawaanpu in the image of the flavor")
+		}
+		return &apiError{http.StatusBadGateway, "VM_FAILED", "the machine didn't renew its certificate: the expiration wasn't changed"}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.guests[id] != g { // Removed in the meantime.
+		return &apiError{http.StatusNotFound, "NOT_FOUND", "guest " + id + " not found between the machines of the user"}
+	}
+	previous := m.expires
+	m.expires = expires
+	if h.save(g) != nil {
+		m.expires = previous
+		return errNotSaved(id)
+	}
 	h.emit(g, host.Event{Type: host.VMRenewed, Actor: user, Reason: "expires at " + expires.UTC().Format(time.RFC3339)})
 	return nil
 }
@@ -675,6 +809,8 @@ func (h *Host) destroyVM(user, id string) error {
 // flavors returns those permitted to a user.
 func (h *Host) flavors(user string) []host.Flavor {
 	ans := []host.Flavor{}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	for _, n := range slices.Sorted(maps.Keys(h.cfg.Flavors)) {
 		temporary, persistent := h.cfg.Manage.flavor(user, n)
 		if !temporary && !persistent {
@@ -683,7 +819,8 @@ func (h *Host) flavors(user string) []host.Flavor {
 		f := h.cfg.Flavors[n]
 		q := f.QEMU
 		ans = append(ans, host.Flavor{Name: n, Type: f.Type, Description: f.Description, Labels: f.Labels, Arch: q.Arch, CPUs: q.CPUs,
-			MemoryMiB: q.Memory, Disk: q.Disk, Network: q.Network, Persistent: persistent, PersistentOnly: !temporary})
+			MemoryMiB: q.Memory, Disk: q.Disk, Network: q.Network, Persistent: persistent, PersistentOnly: !temporary,
+			State: h.images[n].state})
 	}
 	return ans
 }

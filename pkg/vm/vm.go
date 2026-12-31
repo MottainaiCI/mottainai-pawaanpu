@@ -22,6 +22,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
 	mrand "math/rand/v2"
 	"net"
 	"os"
@@ -55,9 +56,12 @@ const (
 
 // QEMU contains the options of a machine executed with QEMU.
 type QEMU struct {
-	// Image is the disk with the system. It's used read-only.
-	Image  string `yaml:"image,omitempty"`
+	// Image is the disk with the system. It's used read-only. If it must be
+	// downloaded or prepared, use Images.Resolve before Create.
+	Image  Image  `yaml:"image,omitempty"`
 	Format string `yaml:"format,omitempty"` // qcow2 (default) or raw.
+	// Setup prepares the image one time.
+	Setup *Setup `yaml:"setup,omitempty"`
 	// Disk is the size of the disk of the task, i.e. 40G. Default: that of
 	// the image.
 	Disk string `yaml:"disk,omitempty"`
@@ -103,7 +107,7 @@ func (d *Definition) Validate() error {
 	if len(d.Command) == 0 {
 		return d.QEMU.Validate()
 	}
-	if d.Image != "" || d.Qemu != "" || len(d.Args) > 0 {
+	if !d.Image.IsZero() || d.Setup != nil || d.Qemu != "" || len(d.Args) > 0 {
 		return errors.New("the option command replaces the options of QEMU")
 	}
 	return d.QEMU.timeout()
@@ -156,14 +160,18 @@ func (v *QEMU) Validate() error {
 		}
 	}
 	switch {
-	case !filepath.IsAbs(v.Image):
-		return errors.New("the option image must be an absolute path")
 	case v.CPUs < 0 || v.Memory < 0:
 		return errors.New("invalid cpus or memory")
 	case v.Arch == "arm64" && v.Firmware == "":
 		return errors.New("the option firmware is mandatory for arm64")
 	case v.Accel == "kvm" && v.Arch != runtime.GOARCH:
 		return fmt.Errorf("kvm can't execute %s on %s", v.Arch, runtime.GOARCH)
+	}
+	if err := v.Image.validate(); err != nil {
+		return err
+	}
+	if v.Setup != nil {
+		return v.Setup.validate()
 	}
 	return nil
 }
@@ -179,6 +187,13 @@ type Options struct {
 	// and Shutdown keeps their files. They need an ID and QEMU.
 	Persistent bool
 	ServerName string // Name on the certificate, default ServerName.
+	// Expires is the end of the certificate of the machine, that RenewServer
+	// moves up to CAExpires. Without them both last 30 days, a year if it's
+	// persistent.
+	Expires, CAExpires time.Time
+	// Created is called by Create with the directory of the machine, before
+	// its start: i.e. to store there what is needed if the caller is killed.
+	Created func(dir string) error
 	// Ports of the daemon inside the machine, 0 for the defaults.
 	Ports pawaanpu.PlanePorts
 	// Ready is called until it doesn't return an error. The default verifies
@@ -199,11 +214,14 @@ type Machine struct {
 	lock *os.File
 	ca   *pki.CA // The key is never saved.
 
+	mu     sync.Mutex
+	server *x509.Certificate
+
 	cmd     *exec.Cmd
-	exited  chan struct{} // Closed at the end of QEMU.
-	exitErr error
-	monitor *monitor // Only if persistent.
-	created bool     // With the external command.
+	exited  <-chan struct{} // Closed at the end of QEMU.
+	exitErr func() error    // After exited.
+	monitor *monitor        // Only if persistent.
+	created bool            // With the external command.
 }
 
 // tailBuffer keeps the last output of a process.
@@ -236,19 +254,23 @@ func Clean(base string) {
 	}
 }
 
-// CleanDir removes the directory of a machine if it isn't active.
+// CleanDir removes the directory of a machine if it isn't active, with its
+// processes that survived. If they can't be terminated the files remain.
 func CleanDir(dir string) bool {
 	f, err := os.Open(filepath.Join(dir, "lock"))
 	if err != nil {
 		return false // Just created, or not a machine.
 	}
 	defer f.Close()
-	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil && os.RemoveAll(dir) == nil
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) == nil && terminate(dir) && os.RemoveAll(dir) == nil
 }
 
 func (o *Options) defaults() error {
 	if o.Persistent && (o.ID == "" || len(o.Definition.Command) > 0) {
 		return errors.New("a persistent machine needs an id and QEMU")
+	}
+	if d := o.Definition; len(d.Command) == 0 && (d.Image.remote() || d.Setup != nil) {
+		return errors.New("the image must be downloaded or prepared before the creation of the machine")
 	}
 	if o.ServerName == "" {
 		o.ServerName = ServerName
@@ -307,8 +329,11 @@ func Start(ctx context.Context, o Options) (*Machine, error) {
 }
 
 func newMachine(o Options, dir string) *Machine {
-	return &Machine{o: o, def: o.Definition, dir: dir, Name: "mottainai-" + filepath.Base(dir)}
+	return &Machine{o: o, def: o.Definition, dir: dir, Name: name(dir)}
 }
+
+// escape doubles the commas of a path in the options of QEMU.
+func escape(path string) string { return strings.ReplaceAll(path, ",", ",,") }
 
 func (vm *Machine) path(name string) string { return filepath.Join(vm.dir, name) }
 
@@ -319,6 +344,14 @@ func (vm *Machine) start(ctx context.Context, create bool) error {
 	}
 	if err := syscall.Flock(int(vm.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return err
+	}
+	if create && vm.o.Created != nil {
+		if err := vm.o.Created(vm.dir); err != nil {
+			return err
+		}
+	}
+	if !create && !terminate(vm.dir) {
+		return errors.New("the machine is still used by the process of a previous start")
 	}
 	if err := vm.certificates(); err != nil {
 		return fmt.Errorf("certificates of the virtual machine: %w", err)
@@ -339,7 +372,7 @@ func (vm *Machine) start(ctx context.Context, create bool) error {
 	}
 
 	if !vm.o.Persistent {
-		args := []string{"create", "-q", "-f", "qcow2", "-b", vm.def.Image, "-F", vm.def.Format, vm.path("disk.qcow2")}
+		args := []string{"create", "-q", "-f", "qcow2", "-b", vm.def.Image.Path, "-F", vm.def.Format, vm.path("disk.qcow2")}
 		if vm.def.Disk != "" {
 			args = append(args, vm.def.Disk)
 		}
@@ -369,7 +402,7 @@ func qemuImg(ctx context.Context, args ...string) error {
 // replaced during the life of the machine.
 func (vm *Machine) copyImage(ctx context.Context) error {
 	disk := vm.path("disk.qcow2")
-	if err := qemuImg(ctx, "convert", "-f", vm.def.Format, "-O", "qcow2", vm.def.Image, disk); err != nil {
+	if err := qemuImg(ctx, "convert", "-f", vm.def.Format, "-O", "qcow2", vm.def.Image.Path, disk); err != nil {
 		return err
 	}
 	if vm.def.Disk == "" {
@@ -393,14 +426,25 @@ func (vm *Machine) certificates() error {
 		}
 	}
 	var err error
-	if vm.ca, err = pki.NewCA("Virtual machine "+vm.Name, vm.validity()); err != nil {
+	end := vm.o.CAExpires
+	if end.IsZero() {
+		end = time.Now().Add(vm.validity())
+	}
+	if vm.ca, err = pki.NewCA("Virtual machine "+vm.Name, time.Until(end)); err != nil {
 		return err
 	}
 	if err := os.WriteFile(vm.path("ca.crt"), vm.CA(), 0600); err != nil {
 		return err
 	}
-	cert, key, err := vm.ca.Issue(vm.o.ServerName, []string{vm.o.ServerName}, true, vm.validity())
+	if e := vm.o.Expires; !e.IsZero() && e.Before(end) {
+		end = e
+	}
+	cert, key, err := vm.ca.Issue(vm.o.ServerName, []string{vm.o.ServerName}, true, time.Until(end))
 	if err != nil {
+		return err
+	}
+	b, _ := pem.Decode(cert)
+	if vm.server, err = x509.ParseCertificate(b.Bytes); err != nil {
 		return err
 	}
 	return pki.WriteFiles(vm.path("server.crt"), vm.path("server.key"), cert, key)
@@ -411,18 +455,59 @@ func (vm *Machine) CA() []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: vm.ca.Cert.Raw})
 }
 
-// Expires returns the end of the validity of the certificates.
+// Expires returns the end of the validity of the CA: after it the certificates
+// can't be renewed.
 func (vm *Machine) Expires() time.Time { return vm.ca.Cert.NotAfter }
 
+// RenewServer extends the certificate of the machine, without a restart. send
+// delivers it, as DER, to the daemon: see RuntimeClient.UpdateCertificate. It isn't
+// called if the certificate is already valid until the end requested.
+func (vm *Machine) RenewServer(end time.Time, send func(der []byte) error) error {
+	vm.mu.Lock()
+	defer vm.mu.Unlock()
+	if end.After(vm.ca.Cert.NotAfter) {
+		return fmt.Errorf("the CA of the machine expires on %s", vm.ca.Cert.NotAfter.UTC().Format(time.RFC3339))
+	}
+	if !end.Truncate(time.Second).After(vm.server.NotAfter) {
+		return nil
+	}
+	der, err := vm.ca.Sign(vm.server.PublicKey, vm.o.ServerName, vm.server.DNSNames, true, time.Until(end))
+	if err != nil {
+		return err
+	}
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		return err
+	}
+	if err := send(der); err != nil {
+		return err
+	}
+	vm.server = c
+	return nil
+}
+
 // Permit returns the certificate, as PEM, that admits the owner of a key to
-// the machine for a duration, 0 for the whole life of the machine. The private
-// key isn't needed.
+// the machine for a duration, 0 for the whole life of a temporary machine or 30
+// days for a persistent one. The private key isn't needed.
 func (vm *Machine) Permit(name string, key crypto.PublicKey, d time.Duration) ([]byte, error) {
 	if d <= 0 {
-		d = validity
+		d = vm.clientValidity()
 	}
 	der, err := vm.ca.Sign(key, name, nil, false, d)
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), err
+}
+
+// Revoke returns the list, as DER, of the certificates of Permit not valid
+// anymore: see RuntimeClient.UpdateRevocationList.
+func (vm *Machine) Revoke(number int64, serials []*big.Int) ([]byte, error) {
+	return vm.ca.Revoke(number, serials)
+}
+
+func (vm *Machine) clientValidity() time.Duration {
+	if vm.o.CAExpires.IsZero() {
+		return validity
+	}
+	return time.Until(vm.ca.Cert.NotAfter)
 }
 
 // ClientTLS creates the credentials of a client of the machine.
@@ -431,7 +516,7 @@ func (vm *Machine) ClientTLS(name string) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	der, err := vm.ca.Sign(&key.PublicKey, name, nil, false, validity)
+	der, err := vm.ca.Sign(&key.PublicKey, name, nil, false, vm.clientValidity())
 	if err != nil {
 		return nil, err
 	}
@@ -537,8 +622,7 @@ func (vm *Machine) arguments() ([]string, error) {
 	if kvm {
 		accel, cpu = "kvm", "host"
 	}
-	// A comma of a path is doubled in the options of QEMU.
-	path := func(n string) string { return strings.ReplaceAll(vm.path(n), ",", ",,") }
+	path := func(n string) string { return escape(vm.path(n)) }
 	args := []string{"-name", vm.Name, "-nodefaults", "-no-user-config", "-display", "none",
 		"-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
 		"-machine", v.Machine + ",accel=" + accel, "-cpu", cpu, "-smp", strconv.Itoa(v.CPUs), "-m", strconv.Itoa(v.Memory) + "M",
@@ -624,10 +708,22 @@ func (vm *Machine) boot(ctx context.Context) error {
 		defer qemu.Close()
 		cmd.ExtraFiles, vm.monitor = []*os.File{qemu}, m
 	}
-	// The machine must not survive the caller.
+	exited, wait, err := spawn(cmd)
+	if err != nil {
+		vm.closeMonitor()
+		return fmt.Errorf("error on start the virtual machine: %w", err)
+	}
+	vm.exitErr = wait
+	vm.cmd, vm.exited = cmd, exited
+	return vm.wait(ctx)
+}
+
+// spawn starts a process that doesn't survive the caller. The channel is closed
+// at its end: then the function returns its error.
+func spawn(cmd *exec.Cmd) (<-chan struct{}, func() error, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	started, exited := make(chan error, 1), make(chan struct{})
-	vm.exitErr = nil
+	var result error
 	go func() {
 		// The signal is sent at the end of the thread that started it.
 		runtime.LockOSThread()
@@ -635,16 +731,11 @@ func (vm *Machine) boot(ctx context.Context) error {
 		err := cmd.Start()
 		started <- err
 		if err == nil {
-			vm.exitErr = cmd.Wait()
+			result = cmd.Wait()
 			close(exited)
 		}
 	}()
-	if err := <-started; err != nil {
-		vm.closeMonitor()
-		return fmt.Errorf("error on start the virtual machine: %w", err)
-	}
-	vm.cmd, vm.exited = cmd, exited
-	return vm.wait(ctx)
+	return exited, func() error { return result }, <-started
 }
 
 // addressInUse returns true if QEMU ended for a CID or a port not available, or
@@ -667,7 +758,7 @@ func (vm *Machine) wait(ctx context.Context) error {
 		select {
 		case <-vm.exited:
 			log, _ := os.ReadFile(vm.path("qemu.log"))
-			return fmt.Errorf("the virtual machine terminated during the boot: %v: %s", vm.exitErr, tail(log))
+			return fmt.Errorf("the virtual machine terminated during the boot: %v: %s", vm.exitErr(), tail(log))
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return ctx.Err()
@@ -752,6 +843,9 @@ func (vm *Machine) kill() {
 		_ = syscall.Kill(-vm.cmd.Process.Pid, syscall.SIGKILL)
 	}
 	<-vm.exited
+	if !terminate(vm.dir) {
+		vm.o.Report("Warn: the process of the virtual machine is still running")
+	}
 	vm.closeMonitor()
 	vm.cmd = nil
 }

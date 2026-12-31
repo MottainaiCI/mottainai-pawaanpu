@@ -16,6 +16,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/MottainaiCI/mottainai-pawaanpu/internal/duration"
 	pawaanpu "github.com/MottainaiCI/mottainai-pawaanpu/pkg/client"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/integration/host"
 
@@ -46,6 +47,11 @@ func (o *options) dialGuest(ctx context.Context) (*pawaanpu.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return o.dialRuntime(ctx, h, g)
+}
+
+// dialRuntime connects to a guest with the credentials received from the host.
+func (o *options) dialRuntime(ctx context.Context, h *host.Client, g *host.Guest) (*pawaanpu.Client, error) {
 	e, c, err := h.Runtime(g)
 	if err != nil {
 		return nil, err
@@ -100,7 +106,27 @@ func (o *options) guestCommand() *cobra.Command {
 				return json.NewEncoder(os.Stdout).Encode(l)
 			}
 			w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(w, "ID\tSTATE\tHEALTHY\tOWNER\tEXPIRES\tACTIONS")
+			// These columns are only for the machines that declare them.
+			addresses := slices.ContainsFunc(l, func(g host.Guest) bool { return len(g.System.Addresses()) > 0 })
+			system := slices.ContainsFunc(l, func(g host.Guest) bool { return g.System != nil })
+			// This one only if there are more discovery.
+			names := map[string]bool{}
+			for _, g := range l {
+				if g.Source != "" {
+					names[g.Source] = true
+				}
+			}
+			sources, title := len(names) > 1, ""
+			if sources {
+				title = "SOURCE\t"
+			}
+			if addresses {
+				title += "ADDRESSES\t"
+			}
+			if system {
+				title += "CPU\tDISK\t"
+			}
+			fmt.Fprintln(w, "ID\tSTATE\tHEALTHY\tOWNER\tEXPIRES\t"+title+"ACTIONS")
 			for _, g := range l {
 				expires := "-"
 				if g.Persistent {
@@ -109,7 +135,17 @@ func (o *options) guestCommand() *cobra.Command {
 				if g.ExpiresAt != nil {
 					expires = g.ExpiresAt.UTC().Format("2006-01-02 15:04:05")
 				}
-				fmt.Fprintf(w, "%s\t%s\t%t\t%s\t%s\t%s\n", g.ID, orDash(g.State), g.Healthy, orDash(g.Owner), expires, orDash(strings.Join(g.Actions, ",")))
+				declared := ""
+				if sources {
+					declared = orDash(g.Source) + "\t"
+				}
+				if addresses {
+					declared += orDash(strings.Join(g.System.Addresses(), ",")) + "\t"
+				}
+				if system {
+					declared += orDash(g.System.CPU()) + "\t" + orDash(g.System.Disk()) + "\t"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%t\t%s\t%s\t%s%s\n", g.ID, orDash(g.State), g.Healthy, orDash(g.Owner), expires, declared, orDash(strings.Join(g.Actions, ",")))
 			}
 			return w.Flush()
 		})})
@@ -129,6 +165,11 @@ func (o *options) guestCommand() *cobra.Command {
 			if any {
 				title = "PERSISTENT\t"
 			}
+			// Also this one, only if an image isn't ready.
+			waiting := slices.ContainsFunc(l, func(f host.Flavor) bool { return f.State != "" && f.State != host.FlavorReady })
+			if waiting {
+				title += "STATE\t"
+			}
 			fmt.Fprintln(w, "FLAVOR\tTYPE\tARCH\tCPUS\tMEMORY\tNETWORK\t"+title+"DESCRIPTION")
 			for _, f := range l {
 				p := ""
@@ -139,6 +180,9 @@ func (o *options) guestCommand() *cobra.Command {
 					p = "yes\t"
 				case any:
 					p = "no\t"
+				}
+				if waiting {
+					p += f.State + "\t"
 				}
 				fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d MiB\t%s\t%s%s\n", f.Name, f.Type, f.Arch, f.CPUs, f.MemoryMiB, f.Network, p, f.Description)
 			}
@@ -170,7 +214,7 @@ func (o *options) guestCommand() *cobra.Command {
 			return show(g)
 		})}
 	for _, x := range []*cobra.Command{create, renew} {
-		x.Flags().DurationVar(&ttl, "ttl", 0, "duration of the machine (default that of the host)")
+		x.Flags().Var((*duration.Duration)(&ttl), "ttl", "duration of the machine, i.e. 12h or 7d (default that of the host)")
 	}
 	create.Flags().BoolVar(&persistent, "persistent", false, "without expiration, it restarts with the host: the host must permit it")
 	create.Flags().StringSliceVar(&share, "share", nil, "other users that can enter in the machine")
@@ -186,7 +230,7 @@ func (o *options) guestCommand() *cobra.Command {
 	}
 	cmd.AddCommand(&cobra.Command{Use: "share <guest> <user>...", Short: "Permit to other users to enter in a machine", Args: cobra.MinimumNArgs(2),
 		RunE: each((*host.Client).Share)}, &cobra.Command{Use: "unshare <guest> <user>...",
-		Short: "Remove users from a machine, at most an hour after their last access", Args: cobra.MinimumNArgs(2), RunE: each((*host.Client).Unshare)})
+		Short: "Remove users from a machine, with their connections and their commands", Args: cobra.MinimumNArgs(2), RunE: each((*host.Client).Unshare)})
 	cmd.AddCommand(create, renew, &cobra.Command{Use: "destroy <guest>", Short: "Remove a machine created from a flavor, with all its files", Args: cobra.ExactArgs(1),
 		RunE: run(func(ctx context.Context, c *host.Client, args []string) error { return c.Destroy(ctx, args[0]) })})
 	for _, action := range []string{"start", "stop", "reboot", "pause", "resume"} {

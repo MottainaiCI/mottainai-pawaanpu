@@ -62,6 +62,8 @@ type Runtime struct {
 	Transfers  *transfers.Manager
 	Events     *events.Manager
 	Logs       *logs.Manager
+	// Revocations are the certificates of the clients not valid anymore.
+	Revocations *security.Revocations
 
 	Metrics *telemetry.Metrics // nil if disabled.
 	Audit   *audit.Log         // nil if disabled.
@@ -124,6 +126,13 @@ func New(ctx context.Context, cfg *config.Config, log *logrus.Logger, rl *logs.R
 	if err = syscall.Flock(int(r.lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		err = fmt.Errorf("the directory %s is in use by another daemon: %w", state, err)
 		return
+	}
+	if r.Revocations, err = security.NewRevocations(filepath.Join(state, "revocations")); err != nil {
+		return
+	}
+	if !security.Privileged() {
+		log.Warn("the daemon isn't root: the commands of the clients run with its user, so they can read its keys and stop it. " +
+			"execution.user and the isolation profiles aren't available. Use it only for one client")
 	}
 	// Before the profiles: a script could mount their rootfs.
 	if err = r.runHooks(ctx, "start", cfg.Hooks.Start); err != nil {

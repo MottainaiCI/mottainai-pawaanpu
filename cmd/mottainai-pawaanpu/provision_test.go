@@ -6,6 +6,9 @@ See AUTHORS and LICENSE for the license details and contributors.
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/tls"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,6 +52,28 @@ func TestProvision(t *testing.T) {
 		if i, err := os.Stat(filepath.Join(target, "server.key")); err != nil || i.Mode() != 0600 {
 			t.Errorf("unexpected mode of the key %v %v", i, err)
 		}
+	}
+	// A renewal survives a restart of the service.
+	cert := write()
+	key, _ := os.ReadFile(filepath.Join(source, "server.key", "raw"))
+	pair, err := tls.X509KeyPair(cert, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, _ := pki.NewCA("test", 3*time.Hour)
+	der, err := ca.Sign(pair.PrivateKey.(*ecdsa.PrivateKey).Public(), "vm", []string{"vm"}, true, 2*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewed := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if err := os.WriteFile(filepath.Join(target, "server.crt"), renewed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := provision(source, target); !ok || err != nil {
+		t.Fatalf("unexpected result %v %v", ok, err)
+	}
+	if d, _ := os.ReadFile(filepath.Join(target, "server.crt")); string(d) != string(renewed) {
+		t.Error("the certificate renewed was replaced")
 	}
 	// An incomplete set doesn't touch the installed files.
 	os.RemoveAll(filepath.Join(source, "server.key"))

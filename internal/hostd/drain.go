@@ -112,7 +112,7 @@ func (h *Host) drainGuest(user, id string, o host.DrainOptions) error {
 		return &apiError{http.StatusConflict, "FAILED_PRECONDITION", "the guest " + id + " isn't running"}
 	case o.Reboot && g.machine != nil && !g.machine.persistent:
 		return &apiError{http.StatusNotImplemented, "NOT_AVAILABLE", "a temporary machine can't be restarted"}
-	case o.Reboot && g.machine == nil && h.cfg.Hooks.Reboot == "":
+	case o.Reboot && g.machine == nil && h.hooksOf(g).Reboot == "":
 		return &apiError{http.StatusNotImplemented, "NOT_AVAILABLE", "the host doesn't define the hook reboot"}
 	}
 	old := h.drains[id]

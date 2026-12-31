@@ -7,11 +7,14 @@ package hostd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -185,7 +188,7 @@ func TestHookLimits(t *testing.T) {
 // A guest stopped remains visible with the discovery, also without a CID.
 func TestGuestStates(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "guests.json")
-	h, _, call := managed(t, "", func(c *Config) { c.Discovery.Command = []string{"cat", file} })
+	h, _, call := managed(t, "", func(c *Config) { c.Discovery = []Discovery{{Name: "cat", Command: []string{"cat", file}}} })
 	set := func(s string) error {
 		testutil.Must(t, os.WriteFile(file, []byte(s), 0644))
 		return h.Discover(testutil.Context(t))
@@ -228,10 +231,193 @@ func TestManageConfig(t *testing.T) {
 		"access is mandatory":                  {Manage: Manage{Address: "127.0.0.1:0"}},
 		"unknown action":                       {Manage: Manage{Address: "127.0.0.1:0", Access: []ManageRule{{Users: []string{"a"}, Guests: []string{"*"}, Actions: []string{"format"}}}}},
 		"flavors or persistent, are mandatory": {Manage: Manage{Address: "127.0.0.1:0", Access: []ManageRule{{Users: []string{"a"}}}}},
+		"discovery[0]: invalid name":           {Discovery: []Discovery{{Command: []string{"x"}}}},
+		"discovery a: command is mandatory":    {Discovery: []Discovery{{Name: "a"}}},
+		"discovery a: defined more than once":  {Discovery: []Discovery{{Name: "a", Command: []string{"x"}}, {Name: "a", Command: []string{"x"}}}},
+		"discovery a: invalid interval":        {Discovery: []Discovery{{Name: "a", Command: []string{"x"}, Interval: 1}}},
+		"discovery a: the hooks need manage":   {Discovery: []Discovery{{Name: "a", Command: []string{"x"}, Hooks: &Hooks{Stop: good}}}},
+		"discovery a: hooks.stop":              {Discovery: []Discovery{{Name: "a", Command: []string{"x"}, Hooks: &Hooks{Stop: "good"}}}},
 		"hooks: invalid timeout":               {Hooks: Hooks{Timeout: -1}, Manage: Manage{Address: "127.0.0.1:0", Access: rules}},
 	} {
 		if _, err := Start(c, slog.New(slog.DiscardHandler)); err == nil || !strings.Contains(err.Error(), text) {
 			t.Errorf("%s: unexpected error %v", text, err)
+		}
+	}
+}
+
+// The machines not created by this daemon are never removed: they can only be
+// stopped, by the hook and only on request.
+func TestExternalMachines(t *testing.T) {
+	dir := testutil.FakeQEMU(t)
+	calls := filepath.Join(t.TempDir(), "calls")
+	h, _, call := managed(t, `echo "$1 $PAWAANPU_ACTION" >> `+calls, func(c *Config) {
+		c.Flavors, c.VMs = map[string]*Flavor{"small": flavor(dir)}, VMs{StateDir: filepath.Join(t.TempDir(), "vms")}
+		c.Manage.Access = []ManageRule{{Users: []string{"root"}, Guests: []string{"*"}, Actions: []string{"*", "destroy"}}}
+	})
+	if code, body := call("root", "DELETE", "/vm1"); code != http.StatusNotImplemented {
+		t.Errorf("unexpected answer %d %s", code, body)
+	}
+	if h.removeVM("vm1", "", "test") {
+		t.Error("external machine removed")
+	}
+	if code, body := call("root", "POST", "/vm1/stop"); code != http.StatusOK {
+		t.Errorf("unexpected answer %d %s", code, body)
+	}
+	h.Close()
+	if data, _ := os.ReadFile(calls); string(data) != "vm1 stop\n" {
+		t.Errorf("unexpected hooks executed: %q", data)
+	}
+	if h.guests["vm1"] == nil || h.guests["vm2"] == nil {
+		t.Error("external machines forgotten")
+	}
+}
+
+// Every source has its guests, its errors and its hooks.
+func TestSources(t *testing.T) {
+	dir := t.TempDir()
+	out := func(name string) string { return filepath.Join(dir, name) }
+	hook := func(name string) string {
+		f := out(name + ".sh")
+		testutil.Must(t, os.WriteFile(f, []byte("#!/bin/sh\necho \"$1 $PAWAANPU_ACTION $PAWAANPU_GUEST_SOURCE\" >> "+out(name+".calls")+"\n"), 0755))
+		return f
+	}
+	write := func(name, s string) { testutil.Must(t, os.WriteFile(out(name), []byte(s), 0644)) }
+	write("a", `[{"id":"shared","endpoint":{"transport":"vsock","cid":11}},{"id":"vm-a","labels":{"os":"x","site":"y"},"endpoint":{"transport":"vsock","cid":12}}]`)
+	write("b", `[{"id":"shared","endpoint":{"transport":"vsock","cid":21}},{"id":"vm-b","endpoint":{"transport":"vsock","cid":22}},{"id":"vm2","state":"paused"
+,"endpoint":{"transport":"vsock","cid":23}}]`)
+	write("c", `[{"id":"vm-c","endpoint":{"transport":"vsock","cid":31}}]`)
+	h, log, call := managed(t, `echo "$1 $PAWAANPU_ACTION $PAWAANPU_GUEST_SOURCE" >> `+out("host.calls"), func(c *Config) {
+		c.Discovery = []Discovery{
+			// The first one also if it's the slowest.
+			{Name: "a", Command: []string{"sh", "-c", "sleep 0.3; cat " + out("a")}, Labels: map[string]string{"site": "lab"}, Hooks: &Hooks{Stop: hook("a")}},
+			{Name: "b", Command: []string{"cat", out("b")}, Hooks: &Hooks{Stop: hook("b"), Start: hook("b"), Reboot: hook("b")}},
+			{Name: "c", Command: []string{"cat", out("c")}},
+		}
+		c.Manage.Access = []ManageRule{{Users: []string{"root"}, Guests: []string{"*"}, Actions: []string{"*"}}}
+	})
+	discover := func(e string) {
+		t.Helper()
+		err := h.Discover(testutil.Context(t))
+		if e == "" && err != nil || e != "" && (err == nil || err.Error() != e) {
+			t.Errorf("unexpected error %v", err)
+		}
+	}
+	state := func() string {
+		l, _ := h.State()
+		s := []string{}
+		for _, g := range l {
+			s = append(s, g.ID+":"+g.Source)
+		}
+		return strings.Join(s, " ")
+	}
+	expect := func(e string) {
+		t.Helper()
+		if s := state(); s != e {
+			t.Errorf("unexpected guests %s", s)
+		}
+	}
+	conflict := "discovery b: guest shared ignored: it's already of the source a"
+	discover(conflict)
+	discover(conflict)
+	expect("db: shared:a vm-a:a vm-b:b vm-c:c vm1: vm2:b")
+	if n := strings.Count(log.String(), "already of the source"); n != 1 {
+		t.Errorf("error written %d times", n)
+	}
+	h.mu.Lock()
+	if l := h.guests["vm-a"].Labels; l["site"] != "lab" || l["os"] != "x" || h.guests["shared"].Endpoint.CID != 11 {
+		t.Errorf("unexpected guests %v", l)
+	}
+	h.mu.Unlock()
+
+	// The scripts of the source, without those of the host if it defines them.
+	for path, status := range map[string]int{"/shared/stop": 200, "/vm-a/start": 501, "/vm-b/stop": 200, "/vm-b/pause": 501, "/vm-c/stop": 200, "/vm1/stop": 200, "/vm2/stop": 200} {
+		if s, b := call("root", "POST", path); s != status {
+			t.Errorf("%s: unexpected answer %d %s", path, s, b)
+		}
+	}
+	if s, b := call("root", "GET", "/vm-a"); s != 200 || !strings.Contains(b, `"actions":["stop","drain","undrain"]`) || !strings.Contains(b, `"source":"a"`) {
+		t.Errorf("unexpected answer %d %s", s, b)
+	}
+	for name, e := range map[string]string{"a": "shared stop a", "b": "vm-b stop b,vm2 stop b", "host": "vm-c stop c,vm1 stop "} {
+		data, _ := os.ReadFile(out(name + ".calls"))
+		l := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+		sort.Strings(l)
+		if s := strings.Join(l, ","); s != e {
+			t.Errorf("unexpected calls of %s: %s", name, s)
+		}
+	}
+
+	// The failure of a source is only of its guests, that remain.
+	write("a", "{")
+	write("c", "[]")
+	if h.Discover(testutil.Context(t)) == nil {
+		t.Error("error ignored")
+	}
+	expect("db: shared:a vm-a:a vm-b:b vm1: vm2:b")
+	l := h.Sources()
+	if len(l) != 3 || l[0].Guests != 2 || l[0].Error == "" || l[0].UpdatedAt == nil || l[2].Guests != 0 || l[2].Error != "" {
+		t.Errorf("unexpected sources %+v", l)
+	}
+	// An id released by its source can be used by another one.
+	write("a", "[]")
+	discover("")
+	expect("db: shared:b vm-b:b vm1: vm2:b")
+	// A static guest isn't removed.
+	write("b", "[]")
+	discover("")
+	expect("db: vm1: vm2:")
+	if h.guests["vm2"].State != "" {
+		t.Errorf("state of a source not used: %s", h.guests["vm2"].State)
+	}
+}
+
+// The sources are independent: a slow one doesn't stop the others.
+func TestSlowSource(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "guests")
+	testutil.Must(t, os.WriteFile(file, []byte("[]"), 0644))
+	slow := filepath.Join(filepath.Dir(file), "slow")
+	h, _, _ := managed(t, "", func(c *Config) {
+		c.Discovery = []Discovery{
+			{Name: "slow", Command: []string{"sh", "-c", "[ ! -e " + slow + " ] || exec sleep 60; echo '[]'"}, Interval: time.Second, Timeout: 50 * time.Second},
+			{Name: "fast", Command: []string{"cat", file}, Interval: time.Second},
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { h.loop(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	time.Sleep(500 * time.Millisecond)
+	testutil.Must(t, os.WriteFile(slow, nil, 0644))
+	time.Sleep(1500 * time.Millisecond) // The slow command is in progress.
+	testutil.Must(t, os.WriteFile(file, []byte(`[{"id":"new","endpoint":{"transport":"vsock","cid":9}}]`), 0644))
+	for range 50 {
+		if h.Sources()[1].Guests == 1 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Error("the guest of the other source isn't available")
+}
+
+func TestExampleHooks(t *testing.T) {
+	for name, x := range map[string]struct{ script, program, info, calls string }{
+		"incus":     {"incus.sh", "incus", "ephemeral: false", "config show a|stop --timeout 60 a|"},
+		"ephemeral": {"incus.sh", "incus", "ephemeral: true", "config show a|"},
+		"libvirt":   {"libvirt.sh", "virsh", "Persistent:     yes", "dominfo a|shutdown a|domstate a|"},
+		"transient": {"libvirt.sh", "virsh", "Persistent:     no", "dominfo a|"},
+		"unknown":   {"libvirt.sh", "virsh", "", "dominfo a|"},
+	} {
+		dir := t.TempDir()
+		testutil.Must(t, os.WriteFile(filepath.Join(dir, x.program), []byte("#!/bin/sh\nprintf '%s|' \"$*\" >> "+dir+"/calls\n"+
+			"case $1 in domstate) echo 'shut off';; config|dominfo) echo '"+x.info+"';; esac\n"), 0755))
+		cmd := exec.Command("../../integrations/examples/hooks/"+x.script, "a")
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "PAWAANPU_ACTION=stop", "INCUS=")
+		out, err := cmd.CombinedOutput()
+		if refused := name != "incus" && name != "libvirt"; refused != (err != nil) {
+			t.Errorf("%s: unexpected result %v %s", name, err, out)
+		}
+		if data, _ := os.ReadFile(filepath.Join(dir, "calls")); string(data) != x.calls {
+			t.Errorf("%s: unexpected calls %s", name, data)
 		}
 	}
 }

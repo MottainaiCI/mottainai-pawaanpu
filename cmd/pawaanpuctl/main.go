@@ -40,6 +40,7 @@ type options struct {
 	cert, key, ca, serverName string
 	host, guest               string
 	profile, profilesFile     string
+	remotesFile               string
 	timeout                   time.Duration
 	json, debug               bool
 }
@@ -118,12 +119,14 @@ func newRootCommandWith(o *options) *cobra.Command {
 	f.StringVarP(&o.profile, "profile", "p", env("PROFILE", ""), "connection saved with profile create (env "+envPrefix+"PROFILE)")
 	f.StringVar(&o.profilesFile, "profiles-file", env("PROFILES_FILE", ""),
 		"file of the profiles (env "+envPrefix+"PROFILES_FILE, default ~/"+profilesPath+")")
+	f.StringVar(&o.remotesFile, "remotes-file", env("REMOTES_FILE", ""),
+		"file of the servers of images (env "+envPrefix+"REMOTES_FILE, default ~/"+remotesPath+")")
 	_ = rootCmd.RegisterFlagCompletionFunc("profile", o.completeProfiles)
 	f.DurationVar(&o.timeout, "timeout", 30*time.Second, "timeout of the control operations")
 	f.BoolVar(&o.json, "json", false, "JSON output, where available")
 	f.BoolVar(&o.debug, "debug", false, "log of the client on stderr")
 	rootCmd.AddCommand(o.runtimeCommands()...)
-	rootCmd.AddCommand(o.workspaceCommand(), o.secretCommand(), newPkiCommand(), o.guestCommand(), o.profileCommand(), o.isolationCommand())
+	rootCmd.AddCommand(o.workspaceCommand(), o.secretCommand(), newPkiCommand(), o.guestCommand(), o.profileCommand(), o.remoteCommand(), o.imageCommand(), o.isolationCommand(), o.tuiCommand())
 	rootCmd.AddCommand(o.executionCommands()...)
 	rootCmd.AddCommand(o.transferCommands()...)
 	return rootCmd

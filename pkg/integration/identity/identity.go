@@ -140,6 +140,9 @@ func (a *Authenticator) Authenticate(r *http.Request) (*User, error) {
 	}
 	if a.mtls && r.TLS != nil && len(r.TLS.VerifiedChains) > 0 {
 		c := r.TLS.VerifiedChains[0][0]
+		if !time.Now().Before(c.NotAfter) { // On a connection still open.
+			return nil, fmt.Errorf("%w: certificate expired", ErrInvalid)
+		}
 		u, err := newUser("mtls", c.Subject.CommonName)
 		if err == nil {
 			u.Expires = c.NotAfter

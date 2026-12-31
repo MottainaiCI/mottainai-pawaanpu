@@ -11,5 +11,6 @@ import (
 )
 
 func main() {
-	cmdutil.Daemon("pawaanpu-hostd", "access to the runtimes of the guests of a host", "/etc/mottainai-pawaanpu/hostd.yml", hostd.Run)
+	cmdutil.Daemon("pawaanpu-hostd", "access to the runtimes of the guests of a host", "/etc/mottainai-pawaanpu/hostd.yml", hostd.Run,
+		cmdutil.Command{Use: "prepare", Short: "Download and prepare the images of the flavors, then exit", Run: hostd.Prepare})
 }

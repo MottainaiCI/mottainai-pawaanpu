@@ -30,9 +30,10 @@ const (
 	warnExpiration = 30 * 24 * time.Hour
 )
 
-// machineState is what remains of a persistent machine with its disk. The
-// options of the flavor are those of the creation: a change of the flavor
-// doesn't modify the existing machines.
+// machineState is what remains of a machine with its disk. The options of the
+// flavor are those of the creation: a change of the flavor doesn't modify the
+// existing machines. The temporary machines are stored to know what must be
+// removed if the daemon is killed.
 type machineState struct {
 	ID      string            `yaml:"id"`
 	Flavor  string            `yaml:"flavor"`
@@ -40,7 +41,8 @@ type machineState struct {
 	Members []string          `yaml:"members,omitempty"`
 	Labels  map[string]string `yaml:"labels,omitempty"`
 	Created time.Time         `yaml:"created"`
-	Stopped bool              `yaml:"stopped"` // It isn't started with the daemon.
+	Expires *time.Time        `yaml:"expires,omitempty"` // Only if temporary.
+	Stopped bool              `yaml:"stopped"`           // It isn't started with the daemon.
 	QEMU    vm.QEMU           `yaml:"qemu"`
 }
 
@@ -64,7 +66,22 @@ func writeFile(path string, v any) error {
 	if err == nil {
 		err = os.Rename(path+".tmp", path)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// Without it the previous file could return after a power loss.
+	d, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// errNotSaved is the answer to a change refused because it would be lost at the
+// next start. The reason is only in the log.
+func errNotSaved(id string) error {
+	return &apiError{http.StatusInternalServerError, "INTERNAL", "the state of " + id + " can't be saved: nothing was changed"}
 }
 
 func (h *Host) vmsDir(m *machine) string {
@@ -74,18 +91,55 @@ func (h *Host) vmsDir(m *machine) string {
 	return h.cfg.VMs.StateDir
 }
 
-// save stores a persistent machine. It must be called with the mutex.
+// save stores the state of a machine. It must be called with the mutex.
 func (h *Host) save(g *guest) error {
 	m := g.machine
-	if !m.persistent || !m.stored {
+	if !m.stored && !m.recorded {
 		return nil
 	}
+	var expires *time.Time
+	if !m.expires.IsZero() {
+		expires = &m.expires
+	}
 	err := writeFile(filepath.Join(h.vmsDir(m), g.ID, machineFile), &machineState{ID: g.ID, Flavor: m.flavor, Owner: m.owner,
-		Members: m.members, Labels: g.Labels, Created: m.created, Stopped: m.stopped, QEMU: m.qemu})
+		Members: m.members, Labels: g.Labels, Created: m.created, Expires: expires, Stopped: m.stopped, QEMU: m.qemu})
 	if err != nil {
 		h.log.Error("error on store the state of the machine", "guest", g.ID, "error", err)
 	}
 	return err
+}
+
+// cleanVMs destroys the temporary machines of a daemon killed: their owners find
+// the reason in the events. It doesn't depend on the flavors, that could have been
+// removed.
+func (h *Host) cleanVMs() {
+	dirs, _ := filepath.Glob(filepath.Join(h.cfg.VMs.StateDir, "*"))
+	for _, dir := range dirs {
+		s, id := machineState{}, filepath.Base(dir)
+		data, err := os.ReadFile(filepath.Join(dir, machineFile))
+		known := err == nil && yaml.Unmarshal(data, &s) == nil && s.ID == id
+		if !vm.CleanDir(dir) {
+			if known {
+				h.log.Error("temporary machine of a previous execution not removed: it's still active, or its files can't be removed", "guest", id, "directory", dir)
+			}
+			continue
+		}
+		if !known {
+			h.log.Warn("files of a temporary machine of a previous execution removed", "directory", dir)
+			continue
+		}
+		reason := "host daemon interrupted"
+		if s.Expires != nil && time.Now().After(*s.Expires) {
+			reason += ", expired"
+		}
+		m := newMachine(s.Flavor, s.Owner)
+		m.cancel()
+		h.emit(&guest{Guest: Guest{ID: id}, machine: m}, host.Event{Type: host.VMRemoved, Reason: reason})
+		h.mu.Lock()
+		h.endDrain(id)
+		h.mu.Unlock()
+		h.log.Info("vm removed", "guest", id, "owner", s.Owner, "reason", reason, "age", time.Since(s.Created).Round(time.Second).String())
+	}
 }
 
 // loadVMs starts the persistent machines of a previous execution.
@@ -186,14 +240,19 @@ func (h *Host) powerVM(id, action, user, reason string) error {
 		return err
 	}
 	defer release()
+	m := g.machine
+	stopped := m.stopped
+	m.stopped = action == "stop"
+	if h.save(g) != nil {
+		m.stopped = stopped
+		h.mu.Unlock()
+		return errNotSaved(id)
+	}
 	if d := h.drains[id]; action == "stop" && d != nil && d.Reboot {
 		// Otherwise it would be started again.
 		d.Reboot, d.Rebooting = false, false
 		h.saveDrains()
 	}
-	m := g.machine
-	m.stopped = action == "stop"
-	_ = h.save(g)
 	if action != "stop" {
 		// Who waits for the machine waits also for its restart.
 		m.ready = make(chan struct{})

@@ -137,6 +137,12 @@ type poolEntry struct {
 	removed bool
 }
 
+// renewBefore requires a new client some time before the end of the certificate:
+// the runtime closes the connection there.
+func (e *poolEntry) renewBefore(expires time.Time) {
+	e.renew = time.Now().Add(time.Until(expires) * 8 / 10)
+}
+
 // Pool keeps a client for every user of every runtime: the connections of
 // different users are never shared, because the identity belongs to them.
 type Pool struct {
@@ -328,6 +334,11 @@ func (p *Pool) connect(e *poolEntry) {
 			e.err = err
 			return
 		}
+		if config != nil && len(config.Certificates) > 0 {
+			if c, err := x509.ParseCertificate(config.Certificates[0].Certificate[0]); err == nil {
+				e.renewBefore(c.NotAfter)
+			}
+		}
 	} else {
 		cert, expires, err := p.credentials(e.key.user)
 		if err != nil {
@@ -335,7 +346,7 @@ func (p *Pool) connect(e *poolEntry) {
 			return
 		}
 		if !expires.IsZero() {
-			e.renew = time.Now().Add(time.Until(expires) * 8 / 10)
+			e.renewBefore(expires)
 		}
 		config = &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: p.roots, ServerName: rt.Endpoint.ServerName,
 			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return cert, nil }}

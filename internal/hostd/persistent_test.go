@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +22,8 @@ import (
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/integration/host"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/pki"
 	"github.com/MottainaiCI/mottainai-pawaanpu/tests/testutil"
+
+	"gopkg.in/yaml.v3"
 )
 
 // lab is a host that can be restarted with the same files.
@@ -375,4 +378,63 @@ func TestDrain(t *testing.T) {
 	}
 	l.close()
 	testutil.Machines(t, dir)
+}
+
+// A temporary machine is registered: if the daemon is killed the next one
+// destroys it, also without its flavor, and its owner knows it.
+func TestTemporaryLeft(t *testing.T) {
+	dir, state := testutil.FakeQEMU(t), filepath.Join(t.TempDir(), "vms")
+	l := newLab(t, persistentConfig(dir, state))
+	ctx := testutil.Context(t)
+	alice := l.client("alice")
+	g, err := alice.Create(ctx, host.Create{Flavor: "small", TTLSeconds: 600})
+	testutil.Must(t, err)
+	_, err = alice.Wait(ctx, g.ID)
+	testutil.Must(t, err)
+	file := filepath.Join(state, g.ID, "machine.yml")
+	read := func() (s machineState) {
+		data, err := os.ReadFile(file)
+		testutil.Must(t, err)
+		testutil.Must(t, yaml.Unmarshal(data, &s))
+		return
+	}
+	before := read()
+	_, err = alice.Renew(ctx, g.ID, 2*time.Hour)
+	testutil.Must(t, err)
+	testutil.Must(t, alice.Share(ctx, g.ID, "bob"))
+	after := read()
+	if before.Owner != "alice" || before.Expires == nil || !after.Expires.After(before.Expires.Add(time.Hour)) || len(after.Members) != 1 {
+		t.Errorf("unexpected states %+v %+v", before, after)
+	}
+	data, err := os.ReadFile(file)
+	testutil.Must(t, err)
+	l.close()
+	if _, err := os.Stat(filepath.Dir(file)); err == nil {
+		t.Error("files not removed by the stop")
+	}
+
+	// As after a kill, with the QEMU of a script still running.
+	testutil.Must(t, os.MkdirAll(filepath.Dir(file), 0700))
+	testutil.Must(t, os.WriteFile(file, data, 0600))
+	testutil.Must(t, os.WriteFile(filepath.Join(filepath.Dir(file), "lock"), nil, 0600))
+	unknown := filepath.Join(state, "mine")
+	testutil.Must(t, os.MkdirAll(unknown, 0700))
+	cmd := exec.Command("bash", "-c", "while sleep 0.2; do :; done", "qemu", "-name", "mottainai-"+g.ID, "file="+filepath.Join(filepath.Dir(file), "disk.qcow2"))
+	testutil.Must(t, cmd.Start())
+	l.cfg.Flavors = nil
+	l.start()
+	if err := cmd.Wait(); err == nil {
+		t.Error("process not terminated")
+	}
+	if _, err := os.Stat(filepath.Dir(file)); err == nil {
+		t.Error("files not removed")
+	}
+	if _, err := os.Stat(unknown); err != nil {
+		t.Error("directory of others removed")
+	}
+	e, err := l.client("alice").Events(ctx, "", 0)
+	testutil.Must(t, err)
+	if len(e.Events) == 0 || e.Events[len(e.Events)-1].Type != host.VMRemoved || e.Events[len(e.Events)-1].Reason != "host daemon interrupted" {
+		t.Errorf("unexpected events %+v", e.Events)
+	}
 }

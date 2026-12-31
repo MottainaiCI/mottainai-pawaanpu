@@ -61,7 +61,7 @@ func TestMachines(t *testing.T) {
 	rt := Start(t, nil)
 	cert, certKey := rt.ServerFiles()
 	h, err := hostd.Start(hostd.Config{StateDir: t.TempDir(), Public: forward.Config{Address: "127.0.0.1", MaxConnections: 50, MaxConnectionsPerRuntime: 20},
-		Flavors: map[string]*hostd.Flavor{"small": {Type: "qemu", Description: "Alpine", QEMU: &vm.QEMU{Image: filepath.Join(dir, "base.img"),
+		Flavors: map[string]*hostd.Flavor{"small": {Type: "qemu", Description: "Alpine", QEMU: &vm.QEMU{Image: vm.Image{Path: filepath.Join(dir, "base.img")},
 			Format: "raw", Accel: "tcg", Transport: "tcp", Qemu: filepath.Join(dir, "qemu")}}},
 		VMs: hostd.VMs{StateDir: filepath.Join(t.TempDir(), "vms")},
 		Manage: hostd.Manage{Address: "127.0.0.1:0", Cert: cert, Key: certKey, ClientCA: rt.CA(), DelegationCA: ca, Access: []hostd.ManageRule{

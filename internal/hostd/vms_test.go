@@ -7,24 +7,39 @@ package hostd
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/MottainaiCI/mottainai-pawaanpu/internal/duration"
 	pawaanpu "github.com/MottainaiCI/mottainai-pawaanpu/pkg/client"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/integration/host"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/pki"
+	controlpb "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/vm"
 	"github.com/MottainaiCI/mottainai-pawaanpu/tests/testutil"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"gopkg.in/yaml.v3"
 )
 
 func flavor(dir string) *Flavor {
-	return &Flavor{Type: "qemu", Description: "Test", Labels: map[string]string{"os": "alpine"}, QEMU: &vm.QEMU{Image: filepath.Join(dir, "base.img"),
+	return &Flavor{Type: "qemu", Description: "Test", Labels: map[string]string{"os": "alpine"}, QEMU: &vm.QEMU{Image: vm.Image{Path: filepath.Join(dir, "base.img")},
 		Format: "raw", Accel: "tcg", Transport: "tcp", Qemu: filepath.Join(dir, "qemu"), BootTimeout: 10 * time.Second,
 		Args: []string{"-chardev", "null,id={name}", "-L", "{dir}/x"}}}
 }
@@ -95,6 +110,25 @@ func TestFlavors(t *testing.T) {
 	args, _ := os.ReadFile(filepath.Join(dir, "args"))
 	if s := string(args); !strings.Contains(s, "id=mottainai-small-") || strings.Contains(s, "{dir}") {
 		t.Errorf("unexpected arguments %s", s)
+	}
+
+	// The information of the system, for who sees the machine.
+	for user, c := range map[string]*host.Client{"alice": alice, "olga": olga} {
+		l, err := c.List(ctx)
+		testutil.Must(t, err)
+		i := slices.IndexFunc(l, func(g host.Guest) bool { return g.ID == a.ID })
+		if i < 0 || l[i].System == nil || l[i].System.CPUs != uint32(runtime.NumCPU()) || l[i].System.DiskTotal == 0 {
+			t.Errorf("unexpected list of %s: %+v", user, l)
+		}
+	}
+	h.mu.Lock()
+	if s := h.guests[b.ID].machine.system; s.declared == nil { // Read for olga.
+		t.Error("information of the other machine not read")
+	}
+	h.guests[a.ID].machine.system.vm = nil // As after a restart.
+	h.mu.Unlock()
+	if g, err := alice.Get(ctx, a.ID, 0); err != nil || g.System != nil {
+		t.Errorf("information of a previous start: %+v %v", g, err)
 	}
 
 	// The owner uses the machine through the public listeners.
@@ -197,6 +231,7 @@ func TestShare(t *testing.T) {
 	var cfg *Config
 	h, log, call := managed(t, "true", func(c *Config) {
 		cfg = c
+		c.Public.MaxConnections, c.Public.MaxConnectionsPerRuntime = 100, 100
 		c.Flavors = map[string]*Flavor{"small": flavor(dir)}
 		c.VMs = VMs{StateDir: filepath.Join(t.TempDir(), "vms")}
 		c.Manage.Access = []ManageRule{{Users: []string{"alice"}, Flavors: []string{"small"}}}
@@ -256,6 +291,17 @@ func TestShare(t *testing.T) {
 		}
 		return r
 	}
+	type entry struct {
+		e pawaanpu.Endpoint
+		c *tls.Config
+	}
+	access := func(c *host.Client) entry {
+		g, err := c.Get(ctx, id, 0)
+		testutil.Must(t, err)
+		e, tc, err := c.Runtime(g)
+		testutil.Must(t, err)
+		return entry{e, tc}
+	}
 	w, err := enter(alice, "alice").Workspaces.Create(ctx, pawaanpu.WorkspaceOptions{})
 	testutil.Must(t, err)
 	if _, err := enter(laptop, "alice").Workspaces.Get(ctx, w.ID); err != nil {
@@ -277,6 +323,34 @@ func TestShare(t *testing.T) {
 	testutil.Must(t, alice.Share(ctx, id, "carol"))
 	testutil.Must(t, alice.Share(ctx, id, "carol"))
 	enter(carol, "carol")
+	// The removal ends what is open, with a command that would continue alone, and
+	// refuses the certificate saved. The owner notices nothing.
+	owner, member, saved := enter(alice, "alice"), enter(bob, "bob"), access(bob)
+	mw, err := member.Workspaces.Create(ctx, pawaanpu.WorkspaceOptions{})
+	testutil.Must(t, err)
+	e, err := member.Execution.Start(ctx, pawaanpu.ExecutionOptions{WorkspaceID: mw.ID, Command: []string{"sleep", "60"}, SessionPolicy: controlpb.SessionPolicy_SESSION_POLICY_KEEP})
+	testutil.Must(t, err)
+	session := owner.Session().Session.Id
+	start := time.Now()
+	testutil.Must(t, alice.Unshare(ctx, id, "bob"))
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("slow removal: %s", d)
+	}
+	if _, err := member.Workspaces.List(ctx); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("the connection of a removed member still works: %v", err)
+	}
+	if _, err := pawaanpu.Dial(ctx, saved.e, pawaanpu.Options{TLS: saved.c}); err == nil {
+		t.Error("the certificate of a removed member still works")
+	}
+	if _, err := owner.Workspaces.Get(ctx, w.ID); err != nil || owner.Session().Session.Id != session {
+		t.Errorf("the owner was disconnected: %v", err)
+	}
+	enter(carol, "carol")
+	if !regexp.MustCompile(`"msg":"access revoked".*"user":"bob".*"executions":1`).MatchString(log.String()) {
+		t.Errorf("execution %s not cancelled: %s", e.ID, log.String())
+	}
+	testutil.Must(t, alice.Share(ctx, id, "bob")) // With a new certificate he enters again.
+	enter(bob, "bob")
 	testutil.Must(t, alice.Unshare(ctx, id, "bob"))
 	fails(alice.Unshare(ctx, id, "bob"), "NOT_FOUND")
 	_, err = bob.Get(ctx, id, 0)
@@ -293,7 +367,7 @@ func TestVMsDisabled(t *testing.T) {
 	off := false
 	state := filepath.Join(t.TempDir(), "vms")
 	_, _, call := managed(t, "true", func(c *Config) {
-		c.Flavors = map[string]*Flavor{"small": {Type: "qemu", QEMU: &vm.QEMU{Image: "/not/found"}}}
+		c.Flavors = map[string]*Flavor{"small": {Type: "qemu", QEMU: &vm.QEMU{Image: vm.Image{Path: "/not/found"}}}}
 		c.VMs = VMs{Enabled: &off, StateDir: state}
 		c.Manage.Access = append(c.Manage.Access, ManageRule{Users: []string{"alice"}, Flavors: []string{"*"}})
 	})
@@ -316,20 +390,141 @@ func TestFlavorConfig(t *testing.T) {
 		set func(*Config)
 		err string
 	}{
-		"valid":    {func(*Config) {}, ""},
-		"type":     {func(c *Config) { c.Flavors["a"].Type = "libvirt" }, "only qemu"},
-		"no type":  {func(c *Config) { c.Flavors["a"].Type = "" }, "type is mandatory"},
-		"section":  {func(c *Config) { c.Flavors["a"].QEMU = nil }, "section qemu"},
-		"image":    {func(c *Config) { c.Flavors["a"].QEMU.Image = "/not/found" }, "no such file"},
-		"binary":   {func(c *Config) { c.Flavors["a"].QEMU.Qemu = "qemu-missing" }, "not found"},
-		"name":     {func(c *Config) { c.Flavors["A_b"] = c.Flavors["a"] }, "invalid name"},
-		"ttl":      {func(c *Config) { c.VMs.TTL = 9 * time.Hour }, "max_ttl"},
-		"manage":   {func(c *Config) { c.Manage.Address = "" }, "manage.address"},
+		"valid":   {func(*Config) {}, ""},
+		"type":    {func(c *Config) { c.Flavors["a"].Type = "libvirt" }, "only qemu"},
+		"no type": {func(c *Config) { c.Flavors["a"].Type = "" }, "type is mandatory"},
+		"section": {func(c *Config) { c.Flavors["a"].QEMU = nil }, "section qemu"},
+		"image":   {func(c *Config) { c.Flavors["a"].QEMU.Image = vm.Image{Path: "/not/found"} }, "no such file"},
+		"binary":  {func(c *Config) { c.Flavors["a"].QEMU.Qemu = "qemu-missing" }, "not found"},
+		"name":    {func(c *Config) { c.Flavors["A_b"] = c.Flavors["a"] }, "invalid name"},
+		"ttl":     {func(c *Config) { c.VMs.TTL = duration.Duration(9 * time.Hour) }, "max_ttl (8h)"},
+		"long": {func(c *Config) {
+			if err := yaml.Unmarshal([]byte("{ttl: 1d12h, max_ttl: 400d, member_validity: 90d}"), &c.VMs); err != nil {
+				t.Error(err)
+			}
+		}, ""},
+		"ca":     {func(c *Config) { c.VMs.CAValidity = duration.Duration(time.Hour) }, "ca_validity (1h) must be at least max_ttl (8h)"},
+		"member": {func(c *Config) { c.VMs.MemberValidity = duration.Duration(time.Second) }, "member_validity"},
+		"manage": {func(c *Config) { c.Manage.Address = "" }, "manage.address"},
+		"remote": {func(c *Config) { c.Flavors["a"].QEMU.Image = remoteImage("x", "https://x/a", "") }, ""},
+		"conflict": {func(c *Config) {
+			c.Flavors["b"] = flavor(dir)
+			c.Flavors["a"].QEMU.Image, c.Flavors["b"].QEMU.Image = remoteImage("x", "https://x/a", "1"), remoteImage("x", "https://x/a", "2")
+		}, "different checksums"},
+		"hook": {func(c *Config) {
+			c.Flavors["a"].QEMU.Setup = &vm.Setup{Hooks: []vm.Hook{{Use: vm.HookDaemon, Source: "/not/found"}}}
+		}, "no such file"},
+		"firmware": {func(c *Config) { c.Flavors["a"].QEMU.Firmware = "/not/found" }, "no such file"},
+		"images":   {func(c *Config) { c.VMs.ImagesDir = "images" }, "absolute"},
 		"relative": {func(c *Config) { c.VMs.StateDir = "vms" }, "absolute"},
 	} {
 		c := &Config{Flavors: map[string]*Flavor{"a": flavor(dir)}, Manage: Manage{Address: "x"}}
 		x.set(c)
 		err := c.validateFlavors()
+		if x.err == "" && err != nil || x.err != "" && (err == nil || !strings.Contains(err.Error(), x.err)) {
+			t.Errorf("%s: unexpected error %v", name, err)
+		}
+	}
+}
+
+func remoteImage(name, url, data string) vm.Image {
+	h := sha256.Sum256([]byte(data))
+	return vm.Image{Name: name, URL: url, SHA256: hex.EncodeToString(h[:])}
+}
+
+// The images are downloaded before the requests of the machines.
+func TestRemoteImage(t *testing.T) {
+	defer func(d time.Duration) { retryImages = d }(retryImages)
+	retryImages = 200 * time.Millisecond
+	dir := testutil.FakeQEMU(t)
+	data, requests, broken, wait := string(make([]byte, 1<<20)), atomic.Int32{}, atomic.Bool{}, make(chan struct{})
+	broken.Store(true)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/broken" && broken.Load() {
+			http.Error(w, "", http.StatusBadGateway)
+			return
+		}
+		<-wait
+		requests.Add(1)
+		w.Write([]byte(data))
+	}))
+	defer s.Close()
+	state := filepath.Join(t.TempDir(), "vms")
+	set := func(c *Config) {
+		small, other := flavor(dir), flavor(dir)
+		small.QEMU.Image, other.QEMU.Image = remoteImage("a", s.URL, data), remoteImage("b", s.URL+"/broken", data)
+		c.Flavors = map[string]*Flavor{"local": flavor(dir), "other": other, "small": small}
+		c.VMs = VMs{StateDir: state}
+		c.Manage.Access = append(c.Manage.Access, ManageRule{Users: []string{"alice"}, Flavors: []string{"*"}, Persistent: []string{"*"}})
+	}
+	h, _, _ := managed(t, "true", set)
+	states := func(h *Host) string {
+		ans := []string{}
+		for _, f := range h.flavors("alice") {
+			ans = append(ans, f.State)
+		}
+		return strings.Join(ans, " ")
+	}
+	expect := func(h *Host, e string) {
+		t.Helper()
+		for range 100 {
+			if states(h) == e {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("unexpected states %s in place of %s", states(h), e)
+	}
+	create := func(h *Host, name string, persistent bool, e string) {
+		t.Helper()
+		id, err := h.createVM("alice", host.Create{Flavor: name, Persistent: persistent})
+		if e != "" {
+			var a *apiError
+			if !errors.As(err, &a) || a.Code != "FLAVOR_NOT_READY" || !strings.Contains(a.Message, e) {
+				t.Errorf("unexpected error %v", err)
+			}
+			return
+		}
+		testutil.Must(t, err)
+		h.mu.Lock()
+		g := h.guests[id]
+		h.mu.Unlock()
+		<-g.machine.ready
+		if h.mu.Lock(); g.State != host.Running {
+			t.Errorf("%s: unexpected state %s", id, g.State)
+		}
+		h.mu.Unlock()
+	}
+	expect(h, "ready failed preparing")
+	create(h, "local", false, "")
+	create(h, "small", false, "is being prepared")
+	create(h, "other", false, "isn't available")
+	broken.Store(false)
+	close(wait)
+	expect(h, "ready ready ready")
+	create(h, "small", false, "")
+	create(h, "small", true, "")
+	h.Close()
+	testutil.Machines(t, dir)
+
+	// At the next start they are immediately available.
+	h, _, _ = managed(t, "true", set)
+	if s := states(h); s != "ready ready ready" || requests.Load() != 2 {
+		t.Errorf("unexpected states %s after %d downloads", s, requests.Load())
+	}
+	h.Close()
+}
+
+func TestPrepare(t *testing.T) {
+	dir := testutil.FakeQEMU(t)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("disk")) }))
+	defer s.Close()
+	file := filepath.Join(t.TempDir(), "hostd.yml")
+	for name, x := range map[string]struct{ data, err string }{"valid": {"disk", ""}, "wrong": {"other", "flavor small: image a: wrong checksum"}} {
+		i := remoteImage("a", s.URL, x.data)
+		testutil.Must(t, os.WriteFile(file, []byte("manage: {address: '127.0.0.1:0'}\nvms: {state_dir: "+filepath.Join(t.TempDir(), "vms")+
+			"}\nflavors: {small: {type: qemu, qemu: {format: raw, qemu: "+dir+"/qemu, image: {name: a, url: '"+i.URL+"', sha256: "+i.SHA256+"}}}}\n"), 0600))
+		err := Prepare(context.Background(), file, slog.New(slog.DiscardHandler))
 		if x.err == "" && err != nil || x.err != "" && (err == nil || !strings.Contains(err.Error(), x.err)) {
 			t.Errorf("%s: unexpected error %v", name, err)
 		}
