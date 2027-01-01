@@ -67,6 +67,17 @@ Attention to these combinations:
   network. A denial on the files or on the archives limits only the APIs.
 * A client without `workspace.create` can use only the workspaces that already belong
   to its identity.
+* Without limits a client can use all the sessions, executions, transfers and disk of
+  the runtime. `limits.per_identity` defines its max resources, and
+  `policies.<name>.limits` those of the clients of a policy. Over a limit the answer is
+  `RESOURCE_EXHAUSTED`. An administrator of the whole runtime doesn't have them, one of
+  a namespace does. They don't stop who opens connections without a certificate: for
+  that there are `limits.per_connection.handshake_timeout`, `access.max_connections` and
+  the firewall.
+* A secret injected with a `workspace_id` can be used only in that workspace, and it's
+  deleted with it. `replace` updates its value with the same id: the files of the running
+  executions change atomically, their environment doesn't (`outdated_execution_ids`).
+  `secrets.max_ttl` refuses a longer duration.
 * `execution.start` with secrets needs also `secrets.attach`, and a process can print
   them.
 

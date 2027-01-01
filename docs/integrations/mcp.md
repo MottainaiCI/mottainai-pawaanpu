@@ -54,7 +54,7 @@ The runtime is always explicit (`runtime_id`).
   credentials of the user expire (`UNAUTHENTICATED`). The executions already started
   continue: their limit is the `timeout_seconds` of `exec_start` or the policy of the runtime.
 * The secrets are only references: they are created by other clients with the same
-  identity. **A client that can execute commands with a secret can also print it**:
+  identity, also for only one workspace (`workspace_id`). **A client that can execute commands with a secret can also print it**:
   use credentials with few permissions and a short duration.
 
 The resources `pawaanpu://runtimes/...` contain the state of runtimes, workspaces,
