@@ -688,7 +688,7 @@ func (s *Stream) upload(stage string, reserved *int64, recv func() (*datapb.Uplo
 			"quota of the workspace exceeded")
 	}
 	uid, gid := s.owner()
-	atomic, err := publish(s.ws.Root(), target, i.Path, s.policy, uid, gid)
+	atomic, err := filesystem.Publish(s.ws.Root(), target, i.Path, s.policy, uid, gid)
 	if err != nil {
 		return err
 	}
@@ -902,7 +902,7 @@ func (s *Stream) fetch(send func(*datapb.FetchChunk) error) error {
 	}
 	root, uid := s.ws.Root(), s.ws.RunAs().UID
 	if i.Kind == kindArchive {
-		err = writeTree(s.ctx, root, i.Path, uid, z, func(size uint64) { s.progress(0, size, 1) })
+		err = filesystem.WriteTree(s.ctx, root, i.Path, uid, z, func(size uint64) { s.progress(0, size, 1) })
 	} else {
 		var f *os.File
 		if f, _, err = filesystem.OpenRegular(root, i.Path, uid); err == nil {

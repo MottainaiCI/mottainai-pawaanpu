@@ -69,9 +69,13 @@ func OpenDir(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NONBLOCK, 0)
 }
 
+// AnyOwner is for the programs that run with the user of the files: the kernel
+// already verifies what it can read.
+const AnyOwner = ^uint32(0)
+
 // OpenRegular opens a regular file for reading. If the daemon runs with
 // another user, the hard links to files of other users are refused: the
-// process could not read them.
+// process could not read them. AnyOwner accepts all of them.
 func OpenRegular(root *os.Root, name string, uid uint32) (*os.File, os.FileInfo, error) {
 	f, err := root.OpenFile(name, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
@@ -82,7 +86,7 @@ func OpenRegular(root *os.Root, name string, uid uint32) (*os.File, os.FileInfo,
 		err = errs.Invalid("%s is not a regular file", name)
 	}
 	if err == nil {
-		if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 && st.Uid != uid {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok && uid != AnyOwner && st.Nlink > 1 && st.Uid != uid {
 			err = &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
 		}
 	}

@@ -3,7 +3,7 @@ Copyright © 2026 Mottainai
 See AUTHORS and LICENSE for the license details and contributors.
 */
 
-package transfers
+package filesystem
 
 import (
 	"archive/tar"
@@ -17,20 +17,20 @@ import (
 	"syscall"
 
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/errs"
-	"github.com/MottainaiCI/mottainai-pawaanpu/internal/filesystem"
+	controlpb "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control"
 
 	"golang.org/x/sys/unix"
 )
 
-// writeTree writes the tar of a directory of a workspace.
+// WriteTree writes the tar of a directory of root. For uid see OpenRegular.
 //
-// tar-formers isn't used here because it opens the files by path: a process
-// of the workspace could replace a directory with a symlink during the visit
-// and read, through the daemon, files outside of the workspace.
-func writeTree(ctx context.Context, root *os.Root, dir string, uid uint32, w io.Writer, onEntry func(size uint64)) error {
+// tar-formers isn't used here because it opens the files by path: a process,
+// i.e. of the workspace, could replace a directory with a symlink during the
+// visit and read files outside of root.
+func WriteTree(ctx context.Context, root *os.Root, dir string, uid uint32, w io.Writer, onEntry func(size uint64)) error {
 	tw := tar.NewWriter(w)
 	links := map[[2]uint64]string{}
-	err := filesystem.Walk(ctx, root, dir, func(name string, info os.FileInfo) error {
+	err := Walk(ctx, root, dir, func(name string, info os.FileInfo) error {
 		rel := "."
 		if name != dir {
 			rel = strings.TrimPrefix(name, dir+"/")
@@ -55,7 +55,7 @@ func writeTree(ctx context.Context, root *os.Root, dir string, uid uint32, w io.
 		var f *os.File
 		if mode.IsRegular() {
 			var err error
-			f, info, err = filesystem.OpenRegular(root, name, uid)
+			f, info, err = OpenRegular(root, name, uid)
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
@@ -99,7 +99,9 @@ func writeTree(ctx context.Context, root *os.Root, dir string, uid uint32, w io.
 				return errs.Precondition("the file %s was truncated during the transfer", name)
 			}
 		}
-		onEntry(size)
+		if onEntry != nil {
+			onEntry(size)
+		}
 		return nil
 	})
 	if err != nil {
@@ -108,9 +110,9 @@ func writeTree(ctx context.Context, root *os.Root, dir string, uid uint32, w io.
 	return tw.Close()
 }
 
-// publish moves the staged file or directory to the destination. It returns
+// Publish moves the staged file or directory to the destination. It returns
 // true if the destination was modified atomically.
-func publish(root *os.Root, stage, dest string, policy policy, uid, gid int) (bool, error) {
+func Publish(root *os.Root, stage, dest string, policy controlpb.DestinationPolicy, uid, gid int) (bool, error) {
 	if dest == "." {
 		return false, merge(root, stage, dest)
 	}
@@ -118,10 +120,10 @@ func publish(root *os.Root, stage, dest string, policy policy, uid, gid int) (bo
 	if dir = path.Clean(dir); dir == "" {
 		dir = "."
 	}
-	if err := filesystem.MkdirAll(root, dir, 0755, uid, gid); err != nil {
+	if err := MkdirAll(root, dir, 0755, uid, gid); err != nil {
 		return false, err
 	}
-	parent, err := filesystem.OpenDir(root, dir)
+	parent, err := OpenDir(root, dir)
 	if err != nil {
 		return false, err
 	}
@@ -137,14 +139,14 @@ func publish(root *os.Root, stage, dest string, policy policy, uid, gid int) (bo
 		if !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.ENOSYS) {
 			return false, &fs.PathError{Op: "rename", Path: dest, Err: err}
 		}
-		// Flag not supported by the filesystem.
+		// Flag not supported by the
 		if _, err := root.Lstat(dest); errors.Is(err, fs.ErrNotExist) {
-			return policy != failIfExists, wrap("rename", dest, unix.Renameat(unix.AT_FDCWD, stage, pfd, base))
+			return policy != controlpb.DestinationPolicy_DESTINATION_POLICY_FAIL_IF_EXISTS, wrap("rename", dest, unix.Renameat(unix.AT_FDCWD, stage, pfd, base))
 		} else if err != nil {
 			return false, err
 		}
 	}
-	if policy == failIfExists {
+	if policy == controlpb.DestinationPolicy_DESTINATION_POLICY_FAIL_IF_EXISTS {
 		return false, &fs.PathError{Op: "publish", Path: dest, Err: fs.ErrExist}
 	}
 
@@ -161,7 +163,7 @@ func publish(root *os.Root, stage, dest string, policy policy, uid, gid int) (bo
 		return false, &fs.PathError{Op: "publish", Path: dest, Err: syscall.EISDIR}
 	case !staged.IsDir():
 		return true, wrap("rename", dest, unix.Renameat(unix.AT_FDCWD, stage, pfd, base))
-	case policy == mergeTree:
+	case policy == controlpb.DestinationPolicy_DESTINATION_POLICY_MERGE:
 		if !old.IsDir() {
 			return false, &fs.PathError{Op: "publish", Path: dest, Err: syscall.ENOTDIR}
 		}
@@ -195,7 +197,7 @@ func merge(root *os.Root, stage, dest string) error {
 	if err != nil {
 		return err
 	}
-	d, err := filesystem.OpenDir(root, dest)
+	d, err := OpenDir(root, dest)
 	if err != nil {
 		return err
 	}
