@@ -8,10 +8,8 @@ package security
 import (
 	"bytes"
 	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"net"
-	"os"
 	"slices"
 	"time"
 
@@ -49,7 +47,7 @@ func RenewServerCertificate(id *Identity, files []string, der []byte) (time.Time
 			expires = old.NotAfter
 			continue
 		}
-		if err := replaceCertificate(f, c); err != nil {
+		if err := pki.ReplaceCertificate(f, c); err != nil {
 			return time.Time{}, err
 		}
 		expires = c.NotAfter
@@ -64,25 +62,4 @@ func RenewServerCertificate(id *Identity, files []string, der []byte) (time.Time
 func SameServer(a, b *x509.Certificate) bool {
 	return bytes.Equal(a.RawSubjectPublicKeyInfo, b.RawSubjectPublicKeyInfo) && bytes.Equal(a.RawSubject, b.RawSubject) &&
 		slices.Equal(a.DNSNames, b.DNSNames) && slices.EqualFunc(a.IPAddresses, b.IPAddresses, net.IP.Equal)
-}
-
-// replaceCertificate changes a file read by every new connection.
-func replaceCertificate(file string, c *x509.Certificate) error {
-	info, err := os.Stat(file)
-	if err != nil {
-		return err
-	}
-	tmp := file + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, info.Mode().Perm())
-	if err != nil {
-		return err
-	}
-	_, err = f.Write(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
-	if err = errors.Join(err, f.Sync(), f.Close()); err == nil {
-		err = os.Rename(tmp, file)
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
-	}
-	return err
 }

@@ -16,6 +16,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -122,6 +123,41 @@ func (ca *CA) Sign(key crypto.PublicKey, name string, hosts []string, server boo
 	return x509.CreateCertificate(rand.Reader, t, ca.Cert, key, ca.Key)
 }
 
+// Renew creates a certificate, as DER, like an existing one: same key, names and use. The
+// duration is that of the old certificate if validity is zero. It never ends after the CA.
+func (ca *CA) Renew(old *x509.Certificate, validity time.Duration) ([]byte, error) {
+	if old.IsCA {
+		return nil, errors.New("it's the certificate of a CA")
+	}
+	if err := old.CheckSignatureFrom(ca.Cert); err != nil {
+		return nil, fmt.Errorf("it wasn't issued by this CA: %w", err)
+	}
+	if !time.Now().Before(ca.Cert.NotAfter) {
+		return nil, fmt.Errorf("the CA expired on %s", ca.Cert.NotAfter.UTC().Format(time.DateOnly))
+	}
+	if validity < 0 {
+		return nil, errors.New("the validity must be positive")
+	}
+	sn, err := serial()
+	if err != nil {
+		return nil, err
+	}
+	start := time.Now().Add(-5 * time.Minute)
+	end := start.Add(old.NotAfter.Sub(old.NotBefore))
+	if validity != 0 {
+		end = time.Now().Add(validity)
+	}
+	if end.After(ca.Cert.NotAfter) {
+		end = ca.Cert.NotAfter
+	}
+	t := &x509.Certificate{
+		SerialNumber: sn, RawSubject: old.RawSubject, NotBefore: start, NotAfter: end,
+		KeyUsage: old.KeyUsage, ExtKeyUsage: old.ExtKeyUsage, UnknownExtKeyUsage: old.UnknownExtKeyUsage,
+		DNSNames: old.DNSNames, IPAddresses: old.IPAddresses, EmailAddresses: old.EmailAddresses, URIs: old.URIs,
+	}
+	return x509.CreateCertificate(rand.Reader, t, ca.Cert, old.PublicKey, ca.Key)
+}
+
 // Revoke creates the list, as DER, of the certificates of the CA that aren't valid
 // anymore. The number must increase at each new list.
 func (ca *CA) Revoke(number int64, serials []*big.Int) ([]byte, error) {
@@ -166,6 +202,28 @@ func WriteFiles(certFile, keyFile string, cert, key []byte) error {
 		}
 	}
 	return nil
+}
+
+// ReplaceCertificate changes the file of a certificate with a single operation: who
+// reads it at the same time finds the old or the new one. The permissions remain.
+func ReplaceCertificate(file string, c *x509.Certificate) error {
+	info, err := os.Stat(file)
+	if err != nil {
+		return err
+	}
+	tmp := file + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw}))
+	if err = errors.Join(err, f.Sync(), f.Close()); err == nil {
+		err = os.Rename(tmp, file)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 // LoadCertificates reads all the certificates of a PEM file.
