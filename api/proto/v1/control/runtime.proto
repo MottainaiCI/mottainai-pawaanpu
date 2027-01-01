@@ -18,6 +18,13 @@ service RuntimeService {
   rpc GetMetrics(GetMetricsRequest) returns (GetMetricsResponse);
   // Health doesn't require a session, only an authenticated client.
   rpc Health(HealthRequest) returns (HealthResponse);
+  // UpdateRevocationList replaces the certificates revoked by the CA that issued
+  // the certificate of the client. Only the signature of the CA authorizes it.
+  rpc UpdateRevocationList(UpdateRevocationListRequest) returns (UpdateRevocationListResponse);
+  // UpdateCertificate extends the validity of the certificate of the server, with the
+  // same key and names. Only the signature of the CA, that must have issued also the
+  // certificate of the client, authorizes it.
+  rpc UpdateCertificate(UpdateCertificateRequest) returns (UpdateCertificateResponse);
 }
 
 message GetInfoRequest {}
@@ -53,6 +60,21 @@ message GetSystemInfoResponse {
   uint64 memory_available = 7;
   uint64 disk_total = 8;
   uint64 disk_available = 9;
+  // Active interfaces with an address, without the loopback. Empty for the
+  // identities limited to a namespace.
+  repeated NetworkInterface interfaces = 10;
+  // Processes that run or wait for a CPU or a disk, on average in the last
+  // minute. Absent from the previous versions.
+  optional double load = 11;
+}
+
+message NetworkInterface {
+  string name = 1;
+  // With the length of the prefix, i.e. 192.0.2.10/24. Link-local excluded.
+  repeated string addresses = 2;
+  // A card, or the interface of a default route. The others are internal, i.e.
+  // the bridge of the containers.
+  bool uplink = 3;
 }
 
 message GetMetricsRequest {}
@@ -70,6 +92,28 @@ message GetMetricsResponse {
   uint64 data_sent_bytes = 11;
   uint64 memory_heap = 12;
   uint32 goroutines = 13;
+}
+
+message UpdateRevocationListRequest {
+  // X.509 CRL, as DER. Its number must be greater than that of the current one.
+  // It can contain, in a signed extension, the common names removed: their executions
+  // are cancelled too, also those that continue after the end of the session.
+  bytes crl = 1;
+  // The names weren't signed.
+  reserved 2;
+  reserved "users";
+}
+message UpdateRevocationListResponse {
+  uint32 sessions = 1;   // Ended.
+  uint32 executions = 2; // Cancelled.
+}
+
+message UpdateCertificateRequest {
+  bytes certificate = 1; // X.509, as DER.
+}
+message UpdateCertificateResponse {
+  // Of the certificate in use: one that ends before isn't replaced.
+  google.protobuf.Timestamp expires_at = 1;
 }
 
 message HealthRequest {}
