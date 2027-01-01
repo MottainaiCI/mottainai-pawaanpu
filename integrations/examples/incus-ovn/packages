@@ -1,0 +1,14 @@
+# The base of the system.
+sys-apps/baselayout sys-apps/openrc sys-fs/eudev sys-apps/kmod sys-apps/shadow sys-apps/busybox
+sys-apps/util-linux sys-apps/iproute2 sys-process/procps app-shells/bash
+sys-apps/coreutils sys-apps/grep sys-apps/sed sys-apps/gawk sys-apps/findutils app-arch/tar app-arch/gzip
+net-misc/curl net-misc/iputils app-misc/ca-certificates app-admin/anise app-admin/entities app-admin/entities-catalog sys-apps/net-tools
+# The libraries of C and C++, libgcc_s and libstdc++.
+sys-devel-12.3.0/gcc sys-devel/gcc-config
+kernel-6.12/macaroni-full kernel-6.12/macaroni-initramfs
+# The network. build.sh adds app-emulation/incus or app-emulation/lxd.
+net-misc/rsync net-firewall/nftables
+net-misc/openvswitch
+net-misc/ovn
+# To control the VLANs.
+net-analyzer/tcpdump

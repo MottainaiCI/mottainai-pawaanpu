@@ -1,5 +1,7 @@
 # The remote of lxd-conf/config.yml where the containers are created.
 connection: local-incus
+# lxd-6 for local-lxd, and for the other servers of LXD.
+connection_type: incus
 # The common name of the client that can use the nodes.
 client: alice
 # files: the programs compiled with "make build" in this repository.

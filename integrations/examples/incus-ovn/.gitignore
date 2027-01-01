@@ -1,0 +1,5 @@
+# Written by ssh-compose and lxd-compose. They can contain the tokens of the cluster.
+compose/ssh-compose/envs/build/
+nodes/cluster.env
+# The keys of the zones.
+dns/keys.conf

@@ -1,0 +1,8 @@
+name: k3s
+type: ovn
+description: Nodes of k3s
+config:
+  network: UPLINK
+  ipv4.address: 10.20.40.1/24
+  ipv4.nat: "true"
+  ipv6.address: none

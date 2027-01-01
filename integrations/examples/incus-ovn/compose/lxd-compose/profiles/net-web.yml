@@ -1,0 +1,7 @@
+name: net-web
+description: Card on the network web of OVN
+devices:
+  eth0:
+    type: nic
+    name: eth0
+    network: web

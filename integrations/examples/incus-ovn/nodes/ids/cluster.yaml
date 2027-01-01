@@ -1,0 +1,32 @@
+%YAML 1.1
+---
+# Configuration of Suricata for a node of the cluster: suricata.yaml includes it at the end,
+# and it replaces only these sections. HOME_NET is in suricata.yaml.
+# The monitoring ports of Open vSwitch: ids0 the perimeter, ids1 the containers.
+af-packet:
+  - interface: ids0
+    threads: 1
+    cluster-id: 99
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+    tpacket-v3: yes
+    # The cards compute the checksums later: in a copy they can be wrong.
+    checksum-checks: no
+  - interface: ids1
+    threads: 1
+    cluster-id: 98
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+    tpacket-v3: yes
+    checksum-checks: no
+
+# Packets bigger than the MTU, that the cards would divide.
+default-packet-size: 1514
+max-pending-packets: 1024
+
+default-rule-path: /var/lib/suricata/rules
+rule-files:
+  - suricata.rules
+  - cluster.rules

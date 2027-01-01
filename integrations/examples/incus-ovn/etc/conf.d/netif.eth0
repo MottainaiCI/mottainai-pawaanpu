@@ -1,0 +1,4 @@
+# The network of the administration: Incus, the databases of OVN and the tunnels.
+template="interface"
+ipaddr="10.78.0.1$(cut -c17 /sys/class/net/eth0/address)/24"
+gateway="10.78.0.1"

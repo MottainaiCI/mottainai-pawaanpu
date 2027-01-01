@@ -1,0 +1,32 @@
+# Common part of the scripts of the nodes.
+set -e
+# cluster.env, if it exists, replaces these values: ssh-compose and lxd-compose write it.
+[ ! -e cluster.env ] || . ./cluster.env
+n=${n:-$(uname -n | tail -c2)} # The number of the node, from incus-1, incus-2 and incus-3.
+nodes=(${nodes:-10.78.0.11 10.78.0.12 10.78.0.13}) # The addresses of the administration.
+trunk=${trunk:-eth1} # The card with the VLANs.
+first=${nodes[0]} ip=${nodes[$((n - 1))]}
+nb=$(printf ',tcp:%s:6641' "${nodes[@]}") sb=$(printf ',tcp:%s:6642' "${nodes[@]}")
+nb=${nb:1} sb=${sb:1}
+export OVN_NB_DB=$nb OVN_SB_DB=$sb
+if command -v incusd >/dev/null; then platform=incus client=incus init="incus admin init" ready="incusd waitready"
+else platform=lxd client=lxc init="lxd init" ready="lxd waitready"; fi
+
+# Enables and starts a service. A daemon must not keep the output of the command, or
+# pawaanpuctl waits for its end.
+service() {
+	rc-update -q add "$1" default >/dev/null 2>&1 || true
+	rc-update -u >/dev/null 2>&1
+	rc-service "$1" start </dev/null >"/tmp/$1.log" 2>&1 || { cat "/tmp/$1.log"; exit 1; }
+}
+# A network card managed by netif: card <name> [address/mask]
+card() {
+	if [ -n "$2" ]; then
+		printf 'template="interface"\nipaddr="%s"\n' "$2" > "/etc/conf.d/netif.$1"
+	else
+		echo 'template="interface-noip"' > "/etc/conf.d/netif.$1"
+	fi
+	[ "$1" = "$trunk" ] || echo 'rc_need="ovs-vswitchd"' >> "/etc/conf.d/netif.$1"
+	ln -sf netif.tmpl "/etc/init.d/netif.$1"
+	service "netif.$1"
+}

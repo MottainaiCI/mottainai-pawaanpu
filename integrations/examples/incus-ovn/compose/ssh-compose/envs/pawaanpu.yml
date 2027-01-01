@@ -1,0 +1,60 @@
+# Mottainai Pawaanpu on the nodes of the cluster, after the project incus-ovn. The installation
+# and the certificates are those of integrations/examples/compose.
+version: "1"
+
+template_engine:
+  engine: mottainai
+
+{{ $v := .Values }}
+projects:
+  - name: pawaanpu
+    description: Mottainai Pawaanpu on the nodes of the cluster.
+
+    # For pawaanpu.yml.tmpl.
+    vars:
+      - envs:
+          pawaanpu_client: {{ $v.pawaanpu.client }}
+          cluster_api: '{{ range $i, $n := $v.nodes }}{{ if $i }}, {{ end }}"{{ $n.address }}:8443"{{ end }}'
+
+    groups:
+      - name: nodes
+        description: The nodes of the cluster
+
+        hooks:
+          - event: pre-group
+            node: host
+            commands:
+              - sh ../../../compose/common/pki.sh {{ $v.pawaanpu.client }}{{ range $v.nodes }} {{ .name }}{{ end }}
+
+        nodes:
+{{- range $node := $v.nodes }}
+          - name: {{ $node.name }}
+            endpoint: {{ $node.name }}
+
+            config_templates:
+              - source: ../../common/pawaanpu.yml.tmpl
+                dst: build/{{ $node.name }}/pawaanpu.yml
+
+            sync_resources:
+              - {source: build/{{ $node.name }}/pawaanpu.yml, dst: {{ $v.home }}/pawaanpu-setup/config.yml}
+              - {source: ../../../../compose/common/install.sh, dst: {{ $v.home }}/pawaanpu-setup/install.sh}
+              - {source: ../../../../compose/common/pki/ca.crt, dst: {{ $v.home }}/pawaanpu-setup/ca.crt}
+              - {source: ../../../../compose/common/pki/{{ $node.name }}/server.crt, dst: {{ $v.home }}/pawaanpu-setup/server.crt}
+              - {source: ../../../../compose/common/pki/{{ $node.name }}/server.key, dst: {{ $v.home }}/pawaanpu-setup/server.key}
+{{- if eq $v.pawaanpu.source "files" }}
+{{- range $f := list "mottainai-pawaanpu" "pawaanpuctl" }}
+              - {source: {{ $v.pawaanpu.programs }}/{{ $f }}, dst: {{ $v.home }}/pawaanpu-setup/{{ $f }}}
+{{- end }}
+{{- range $f := list "systemd/mottainai-pawaanpu.service" "openrc/mottainai-pawaanpu.initd" "openrc/mottainai-pawaanpu.confd" }}
+              - {source: {{ $v.pawaanpu.programs }}/contrib/{{ $f }}, dst: {{ $v.home }}/pawaanpu-setup/services/{{ $f | base }}}
+{{- end }}
+{{- end }}
+
+            hooks:
+              - event: pre-node-sync
+                commands:
+                  - rm -rf {{ $v.home }}/pawaanpu-setup && mkdir -m 0700 {{ $v.home }}/pawaanpu-setup
+              - event: post-node-sync
+                commands:
+                  - {{ $v.become }} sh {{ $v.home }}/pawaanpu-setup/install.sh
+{{- end }}

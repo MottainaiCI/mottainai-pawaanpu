@@ -1,0 +1,92 @@
+# A cluster of Incus or LXD with OVN, on hosts that accept SSH. It starts from the project
+# lxd-setup of lxd-compose-galaxy: the same steps, for more nodes together.
+version: "1"
+
+template_engine:
+  engine: mottainai
+
+{{ $v := .Values }}
+{{ $run := printf "cd %s/incus-ovn && %s bash" .Values.home (.Values.become | default "") }}
+projects:
+  - name: incus-ovn
+    description: Cluster of Incus or LXD with its networks in OVN.
+
+    # For cluster.env.tmpl: the templates of the nodes see only these variables.
+    vars:
+      - envs:
+          cluster_nodes: "{{ range $v.nodes }}{{ .address }} {{ end }}"
+          cluster_trunk: {{ $v.trunk }}
+          cluster_pool: {{ $v.pool }}
+          uplink_gateway: {{ $v.uplink.gateway }}
+          uplink_ranges: {{ $v.uplink.ranges }}
+          uplink_routes: {{ $v.uplink.routes }}
+          uplink_dns: {{ $v.uplink.dns }}
+
+    groups:
+      # The first node creates the databases and the cluster, then the others join.
+{{- range $g := list "first" "others" }}
+      - name: {{ $g }}
+        description: {{ if eq $g "first" }}The node that creates the cluster{{ else }}The nodes that join{{ end }}
+        nodes:
+{{- range $i, $node := $v.nodes }}
+{{- if eq (eq $i 0) (eq $g "first") }}
+          - name: {{ $node.name }}
+            endpoint: {{ $node.name }}
+
+            config_templates:
+              - source: ../../common/cluster.env.tmpl
+                dst: build/cluster.env
+
+            sync_resources:
+{{- range $f := list "env" "ovn.sh" "bridges.sh" "init.sh" "vlan.sh" "vlan-router.sh" "nested.sh" "mirror.sh" "ui.sh" }}
+              - {source: ../../../nodes/{{ $f }}, dst: {{ $v.home }}/incus-ovn/{{ $f }}}
+{{- end }}
+              - {source: build/cluster.env, dst: {{ $v.home }}/incus-ovn/cluster.env}
+              - {source: ../../../ovn-node, dst: {{ $v.home }}/incus-ovn/ovn-node}
+
+            hooks:
+{{- if eq $v.os "macaroni" }}
+              - event: pre-node-sync
+                flags: [install_packages]
+                commands:
+                  - {{ $v.become }} anise repo update
+                  - {{ $v.become }} anise install -y app-emulation/{{ $v.platform }} net-misc/openvswitch net-misc/ovn app-arch/gzip{{ if eq $v.platform "incus" }} www-apps/incus-ui{{ end }}
+{{- end }}
+              - event: post-node-sync
+                flags: [setup_ovn]
+                commands:
+                  - {{ $v.become }} install -m 0755 {{ $v.home }}/incus-ovn/ovn-node /usr/bin/ovn-node
+                  - {{ $run }} ./ovn.sh
+                  - {{ $run }} ./bridges.sh
+{{- if eq $v.platform "incus" }}
+              # Before the cluster: a restart of Incus cancels the tokens of who must still join.
+              - event: post-node-sync
+                flags: [setup_ui]
+                commands:
+                  - {{ $run }} ./ui.sh
+{{- end }}
+              - event: post-node-sync
+                flags: [setup_cluster]
+                commands:
+{{- if eq $i 0 }}
+                  - {{ $run }} ./init.sh create
+              # The tokens of the others go in a variable, and from there in their cluster.env.
+              - event: post-node-sync
+                flags: [setup_cluster]
+                out2var: cluster_tokens
+                commands:
+                  - {{ $run }} ./init.sh token{{ range $j, $other := $v.nodes }}{{ if $j }} {{ $other.name }}{{ end }}{{ end }}
+{{- else }}
+                  - {{ $run }} ./init.sh join
+{{- end }}
+{{- if eq $i (sub (len $v.nodes) 1) }}
+              # Only on the last one: the cluster is complete.
+              - event: post-node-sync
+                flags: [setup_cluster]
+                commands:
+                  - {{ $run }} ./init.sh uplink
+                  - {{ $v.become }} ovn-node check
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

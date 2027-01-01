@@ -1,0 +1,78 @@
+#!/bin/sh
+# Network of the cluster: incus-net [start|stop]
+#
+# Each machine has two cards: the first on the bridge incus-br, for the administration, and
+# the second on incus-trunk, that carries the VLANs. The gateway of both is in the network
+# namespace incus, with the firewall and the NAT, and not in the host. On VLAN 100 it is the
+# router of the external network, as that of a provider. A third interface connects it to
+# the host, that reaches the floating addresses through this router.
+set -e
+user=${INCUS_NET_USER:-mottainai-pawaanpu} # The user of pawaanpu-hostd.
+rules=${INCUS_NET_RULES:-/etc/incus-net.nft}
+nodes="1 2 3"
+inside="nsenter --net=/run/netns/incus"
+
+stop() {
+	for n in $nodes; do
+		ip link del "incus-tap$n" 2>/dev/null || true
+		ip link del "incus-trk$n" 2>/dev/null || true
+	done
+	for l in incus-br incus-trunk incus-lan incus-ext incus-up; do ip link del $l 2>/dev/null || true; done
+	[ ! -e /run/netns/incus ] || ip netns del incus
+	nft 'table ip incus-net; delete table ip incus-net'
+}
+stop
+[ "${1:-start}" != stop ] || exit 0
+trap 'stop' EXIT
+
+# The bridges, and two cards for each machine that pawaanpu-hostd can use without root.
+ip link add incus-br type bridge
+ip link add incus-trunk type bridge
+ip link set incus-br up
+ip link set incus-trunk up
+for n in $nodes; do
+	ip tuntap add "incus-tap$n" mode tap user "$user"
+	ip link set "incus-tap$n" master incus-br up
+	ip tuntap add "incus-trk$n" mode tap user "$user"
+	ip link set "incus-trk$n" master incus-trunk up
+done
+
+# The namespace: lan0 and trunk0 on the side of the machines, wan0 on that of the host.
+ip netns add incus
+ip link add incus-lan type veth peer name lan0 netns  incus
+ip link add incus-ext type veth peer name trunk0 netns  incus
+ip link add incus-up type veth peer name wan0 netns  incus
+$inside nft -f "$rules" # Before the addresses: without the rules nothing passes.
+$inside sysctl -q -w net.ipv4.ip_forward=1
+$inside ip link set lo up
+$inside ip addr add 10.78.0.1/24 dev lan0
+$inside ip addr add 10.78.0.53/24 dev lan0
+$inside ip link set lan0 up
+$inside ip link set trunk0 up
+$inside ip link add ext100 link trunk0 type vlan id 100
+$inside ip addr add 192.0.2.1/24 dev ext100
+$inside ip addr add 192.0.2.53/24 dev ext100
+$inside ip link set ext100 up
+$inside ip addr add 10.78.1.2/30 dev wan0
+$inside ip link set wan0 up
+ip link set incus-lan master incus-br up
+ip link set incus-ext master incus-trunk up
+ip addr add 10.78.1.1/30 dev incus-up
+ip link set incus-up up
+$inside ip route add default via 10.78.1.1
+
+# The routes of the host for the external network and for the addresses announced with BGP.
+ip route add 192.0.2.0/24 via 10.78.1.2
+ip route add 198.51.100.0/24 via 10.78.1.2
+
+# What leaves has only 10.78.1.2, the address of the namespace.
+sysctl -q -w net.ipv4.ip_forward=1
+nft -f - <<'EOF'
+table ip incus-net {
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		ip saddr 10.78.1.2 oifname != "incus-up" masquerade
+	}
+}
+EOF
+trap - EXIT

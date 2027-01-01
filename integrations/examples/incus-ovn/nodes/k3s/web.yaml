@@ -1,0 +1,28 @@
+# A pod for each node of k3s, and the port 30080 on all of them: it's the target of the load
+# balancer of OVN.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: web}
+spec:
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      containers:
+        - name: web
+          image: docker.io/library/busybox:1.37
+          command: [sh, -c, 'mkdir -p /www && echo "pod $POD on $NODE" > /www/index.html && exec httpd -f -h /www']
+          env:
+            - {name: POD, valueFrom: {fieldRef: {fieldPath: status.podIP}}}
+            - {name: NODE, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web}
+spec:
+  type: NodePort
+  # Each node answers only with its own pod, so the health check of OVN excludes a node with
+  # its pod. Otherwise the others would continue to send requests to the pod of a dead node.
+  externalTrafficPolicy: Local
+  selector: {app: web}
+  ports: [{port: 80, nodePort: 30080}]

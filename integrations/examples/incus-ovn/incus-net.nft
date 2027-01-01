@@ -1,0 +1,43 @@
+# Firewall and NAT of the namespace incus. Replace dns with your DNS server.
+define dns      = 10.20.0.53
+define internal = { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 }
+# The networks behind the routers of OVN: the VLAN 100, and the addresses announced with BGP.
+define external = { 192.0.2.0/24, 198.51.100.0/24 }
+
+table ip incus {
+	# To the gateway: only ping, BGP from the machines, and the DNS server of the zones.
+	chain input {
+		type filter hook input priority filter; policy drop;
+		ct state established,related accept
+		iifname "lo" accept
+		iifname { "lan0", "ext100", "wan0" } icmp type echo-request accept
+		iifname "lan0" ip saddr 10.78.0.11-10.78.0.13 tcp dport 179 accept
+		iifname "lan0" ip saddr 10.78.0.11-10.78.0.13 ip daddr 10.78.0.53 meta l4proto { tcp, udp } th dport 53 accept
+		iifname { "ext100", "wan0" } ip daddr 192.0.2.53 meta l4proto { tcp, udp } th dport 53 accept
+		counter reject
+	}
+
+	# From the machines and the external network to the Internet, never to your networks.
+	chain forward {
+		type filter hook forward priority filter; policy drop;
+		ct state established,related accept
+		iifname { "lan0", "ext100" } oifname "wan0" ip daddr $dns meta l4proto { tcp, udp } th dport 53 accept
+		iifname { "lan0", "ext100" } oifname "wan0" ip daddr != $internal counter accept
+		# The host, and who uses it as router, to the floating addresses.
+		iifname "wan0" oifname "ext100" ip daddr $external counter accept
+		counter reject
+	}
+
+	# The gateway is also the DNS server.
+	chain prerouting {
+		type nat hook prerouting priority dstnat; policy accept;
+		iifname "lan0" ip daddr 10.78.0.1 meta l4proto { tcp, udp } th dport 53 dnat to $dns
+		iifname "ext100" ip daddr 192.0.2.1 meta l4proto { tcp, udp } th dport 53 dnat to $dns
+	}
+
+	# What leaves has the address of the namespace.
+	chain postrouting {
+		type nat hook postrouting priority srcnat; policy accept;
+		oifname "wan0" ip saddr { 10.78.0.0/24, 192.0.2.0/24, 198.51.100.0/24 } counter masquerade
+	}
+}

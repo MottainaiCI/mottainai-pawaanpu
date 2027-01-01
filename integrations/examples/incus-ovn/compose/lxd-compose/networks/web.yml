@@ -1,0 +1,8 @@
+name: web
+type: ovn
+description: Containers, behind the router of OVN
+config:
+  network: UPLINK
+  ipv4.address: 10.20.10.1/24
+  ipv4.nat: "true"
+  ipv6.address: none

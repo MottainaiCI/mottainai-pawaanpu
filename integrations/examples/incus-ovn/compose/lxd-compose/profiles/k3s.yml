@@ -1,0 +1,23 @@
+name: k3s
+description: Node of k3s in an unprivileged container
+config:
+  # containerd creates containers in the container.
+  security.nesting: "true"
+  # The host loads them: a container can't.
+  linux.kernel_modules: 8021q,br_netfilter,overlay,ip_tables,iptable_filter,iptable_nat,iptable_mangle,nf_conntrack,xt_addrtype,xt_comment,xt_conntrack,xt_limit,xt_mark,xt_MASQUERADE,xt_multiport,xt_nat,xt_NFLOG,xt_REDIRECT,xt_set,xt_statistic,xt_tcpudp,ip_set,ip_set_hash_ip,ip_set_hash_net
+  boot.autostart: "true"
+devices:
+  eth0:
+    type: nic
+    name: eth0
+    network: k3s
+  # The kubelet reads it at the start.
+  kmsg:
+    type: unix-char
+    source: /dev/kmsg
+    path: /dev/kmsg
+    mode: "0660"
+  root:
+    type: disk
+    path: /
+    pool: {{ .Values.pool | default "local" }}

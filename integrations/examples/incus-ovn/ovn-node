@@ -1,0 +1,47 @@
+#!/bin/bash
+# State of a node of the cluster of Incus or LXD with OVN: ovn-node check
+#
+# One line for each check. It ends with an error if something isn't valid, so it can be
+# executed by a monitoring system with pawaanpuctl.
+[ "$1" = check ] || { echo "usage: ovn-node check" >&2; exit 2; }
+failed=0
+if command -v incusd >/dev/null; then platform=incus client=incus; else platform=lxd client=lxc; fi
+check() { # check <name> <command>: the output is the detail.
+	local name=$1 out
+	shift
+	if out=$("$@" 2>&1); then
+		printf 'ok    %-16s %s\n' "$name" "$(echo "$out" | head -1)"
+	else
+		printf 'FAIL  %-16s %s\n' "$name" "$(echo "$out" | head -1)"
+		failed=1
+	fi
+}
+service() { rc-service -q "$1" status >/dev/null 2>&1 && echo started; }
+# The member must see a leader: without it the database is read-only.
+raft() {
+	local s role leader
+	s=$(timeout 5 ovn-appctl -t "/run/ovn/$1.ctl" cluster/status "$2") || { echo "no answer"; return 1; }
+	role=$(echo "$s" | awk '/^Role:/{print $2}')
+	leader=$(echo "$s" | awk '/^Leader:/{print $2}')
+	echo "$role, leader $leader, $(echo "$s" | grep -c ' at tcp:\| at ssl:') servers"
+	[ -n "$leader" ] && [ "$leader" != unknown ]
+}
+controller() {
+	local s
+	s=$(timeout 5 ovn-appctl -t ovn-controller connection-status) || { echo "no answer"; return 1; }
+	echo "$s"
+	[ "$s" = connected ]
+}
+# The state of the other members, as this one sees them.
+members() {
+	local s
+	s=$(timeout 15 $client cluster list -f csv 2>/dev/null) || { echo "no answer"; return 1; }
+	echo "$(echo "$s" | grep -c ',ONLINE,') online of $(echo "$s" | wc -l)"
+	! echo "$s" | grep -q ',OFFLINE,'
+}
+for s in ovsdb-server ovs-vswitchd ovn-central ovn-controller lxcfs $platform; do check "$s" service $s; done
+check "ovn northbound" raft ovnnb_db OVN_Northbound
+check "ovn southbound" raft ovnsb_db OVN_Southbound
+check "ovn connection" controller
+check "$platform members" members
+exit $failed

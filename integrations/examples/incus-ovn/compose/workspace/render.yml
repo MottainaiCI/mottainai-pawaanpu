@@ -1,0 +1,13 @@
+# The values of integrations/examples/compose/lxd-compose, for the workspace.
+# The name of the remote that job.sh adds.
+connection: cluster
+# lxd-6 for a cluster of LXD.
+connection_type: incus
+client: alice
+source: files
+programs: ../../programs
+nodes:
+  - name: pawaanpu-1
+    image: alpine/3.22
+  - name: pawaanpu-2
+    image: alpine/3.22

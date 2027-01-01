@@ -1,0 +1,18 @@
+# lxd-compose runs on a node of the cluster, and uses its socket.
+default-remote: local-incus
+remotes:
+  images:
+    addr: https://images.linuxcontainers.org
+    protocol: simplestreams
+    public: true
+  macaroni:
+    addr: https://macaronios.mirror.garr.it/images/lxd-images
+    protocol: simplestreams
+    public: true
+  local-incus:
+    addr: unix:///var/lib/incus/unix.socket
+    public: false
+  local-lxd:
+    addr: unix:///var/lib/lxd/unix.socket
+    public: false
+aliases: {}

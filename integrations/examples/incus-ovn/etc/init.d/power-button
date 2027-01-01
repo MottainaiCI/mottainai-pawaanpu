@@ -1,0 +1,7 @@
+#!/sbin/openrc-run
+# pawaanpu-hostd presses this button to stop or reboot the machine.
+description="Turns off the machine with the power button"
+command=/bin/busybox
+command_args="acpid -f -c /etc/acpi"
+command_background=true
+pidfile=/run/$RC_SVCNAME.pid

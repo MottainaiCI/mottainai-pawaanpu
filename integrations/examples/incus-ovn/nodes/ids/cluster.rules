@@ -1,0 +1,7 @@
+# Rules of the cluster. The identifiers from 1000000 are for local rules.
+alert http any any -> $HOME_NET any (msg:"CLUSTER path traversal in a request"; flow:established,to_server; http.uri.raw; content:"../"; classtype:web-application-attack; sid:1000001; rev:1;)
+alert tcp $EXTERNAL_NET any -> $HOME_NET any (msg:"CLUSTER scan of the ports from outside"; flow:to_server; flags:S,12; threshold:type both, track by_src, count 20, seconds 10; classtype:attempted-recon; sid:1000002; rev:1;)
+# The port of the database: who isn't a web server must not try to use it.
+alert tcp ![10.20.10.0/24,10.20.20.0/24] any -> 10.20.20.0/24 5432 (msg:"CLUSTER access to the database from another network"; flow:to_server; flags:S,12; classtype:policy-violation; sid:1000003; rev:1;)
+# A web server that opens a session towards the database on another port.
+alert tcp 10.20.10.0/24 any -> 10.20.20.0/24 !5432 (msg:"CLUSTER web server looks for other ports of the database"; flow:to_server; flags:S,12; classtype:policy-violation; sid:1000004; rev:1;)

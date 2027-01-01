@@ -1,0 +1,28 @@
+# incus or lxd.
+platform: incus
+# macaroni: the packages with anise. Otherwise install them before.
+os: macaroni
+# The home of the user of the connection, and sudo without password. Without become the
+# user of the connection must be root.
+home: /root
+#become: sudo -n
+# The first node creates the cluster. The names end with the number of the node.
+nodes:
+  - {name: incus-1, address: 10.78.0.11}
+  - {name: incus-2, address: 10.78.0.12}
+  - {name: incus-3, address: 10.78.0.13}
+# The card with the VLANs, and the storage pool.
+trunk: eth1
+pool: local
+# The external network: the floating addresses are in routes.
+uplink:
+  gateway: 192.0.2.1/24
+  ranges: 192.0.2.10-192.0.2.19
+  routes: 192.0.2.64/26,198.51.100.0/24
+  dns: 192.0.2.1
+# For the project pawaanpu. source: anise for the packages, files for the programs compiled with
+# "make build" in this repository. client is who can use the nodes.
+pawaanpu:
+  client: alice
+  source: files
+  programs: ../../../../../..

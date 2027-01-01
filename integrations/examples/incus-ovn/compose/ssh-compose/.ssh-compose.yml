@@ -1,0 +1,10 @@
+general:
+  remotes_confdir: ./remotes
+logging:
+  runtime_cmds_output: true
+env_dirs:
+  - ./envs
+render_default_file: ./render/default.yml
+security:
+  # Refuse a host whose key isn't in ~/.ssh/known_hosts.
+  host_key_check: strict

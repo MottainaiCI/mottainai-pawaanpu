@@ -1,0 +1,29 @@
+# Written by ssh-compose: the next deployment replaces your changes.
+agent:
+  name: {{ .node.Name }}
+transports:
+  vsock:
+    enabled: false
+  tcp:
+    enabled: true
+    # Incus and LXD already use 8443.
+    ports: {control: 9443, data: 9444, events: 9445}
+    access:
+      allowed: [{{ .pawaanpu_client }}]
+      isolation_allowed: [build, incus]
+execution:
+  user: mottainai-pawaanpu
+  # lxd-compose copies the files in a container with their owner: the user IDs of the workspaces
+  # must exist also there, and not be those of /etc/subuid, that start from 1000000.
+  isolation_uid_start: 900000
+isolation_profiles:
+  # To compile or to execute programs, without network.
+  build:
+    network: none
+  # Only the API of Incus or LXD, through the proxy of the daemon. lxd-compose also reads the
+  # list of the images, from the server of Incus or from that of LXD. What a command can do in the cluster depends on its certificate.
+  incus:
+    network: proxy
+    proxy:
+      allow: [images.linuxcontainers.org, images.lxd.canonical.com]
+      allow_private: [{{ .cluster_api }}]

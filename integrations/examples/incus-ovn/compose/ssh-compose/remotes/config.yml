@@ -1,0 +1,24 @@
+# How to reach the nodes. The names are those of render/default.yml.
+default-remote: incus-1
+remotes:
+  incus-1:
+    host: 10.78.0.11
+    port: 22
+    protocol: tcp
+    auth_type: publickey
+    user: root
+    privatekey_file: /home/alice/.ssh/id_ed25519
+  incus-2:
+    host: 10.78.0.12
+    port: 22
+    protocol: tcp
+    auth_type: publickey
+    user: root
+    privatekey_file: /home/alice/.ssh/id_ed25519
+  incus-3:
+    host: 10.78.0.13
+    port: 22
+    protocol: tcp
+    auth_type: publickey
+    user: root
+    privatekey_file: /home/alice/.ssh/id_ed25519

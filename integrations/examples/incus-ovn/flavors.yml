@@ -1,0 +1,78 @@
+# Sections of the configuration of pawaanpu-hostd, for the nodes with Macaroni OS Terragon.
+# QEMU starts the kernel: terragon-incus.qcow2 has no bootloader.
+# incus-net creates the devices incus-tapN (administration) and incus-trkN (VLANs).
+vms:
+  max_per_user: 3 # Default 2.
+  max_persistent_per_user: 3 # Default 2.
+flavors:
+  incus-1:
+    type: qemu
+    description: Node 1 of the Incus cluster with OVN
+    qemu:
+      image: /var/lib/pawaanpu-hostd/images/terragon-incus.qcow2
+      cpus: 2
+      memory: 1280
+      args:
+        - -kernel
+        - /var/lib/pawaanpu-hostd/images/kernel
+        - -initrd
+        - /var/lib/pawaanpu-hostd/images/initramfs
+        - -append
+        - root=/dev/vda rootfstype=ext4 console=ttyS0 net.ifnames=0 cgroup_no_v1=all
+        - -netdev
+        - tap,id=lan,ifname=incus-tap1,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=lan,mac=52:54:00:78:00:01
+        - -netdev
+        - tap,id=trunk,ifname=incus-trk1,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=trunk,mac=52:54:00:78:01:01
+  incus-2:
+    type: qemu
+    description: Node 2 of the Incus cluster with OVN
+    qemu:
+      image: /var/lib/pawaanpu-hostd/images/terragon-incus.qcow2
+      cpus: 2
+      memory: 1280
+      args:
+        - -kernel
+        - /var/lib/pawaanpu-hostd/images/kernel
+        - -initrd
+        - /var/lib/pawaanpu-hostd/images/initramfs
+        - -append
+        - root=/dev/vda rootfstype=ext4 console=ttyS0 net.ifnames=0 cgroup_no_v1=all
+        - -netdev
+        - tap,id=lan,ifname=incus-tap2,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=lan,mac=52:54:00:78:00:02
+        - -netdev
+        - tap,id=trunk,ifname=incus-trk2,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=trunk,mac=52:54:00:78:01:02
+  incus-3:
+    type: qemu
+    description: Node 3 of the Incus cluster with OVN
+    qemu:
+      image: /var/lib/pawaanpu-hostd/images/terragon-incus.qcow2
+      cpus: 2
+      memory: 1280
+      args:
+        - -kernel
+        - /var/lib/pawaanpu-hostd/images/kernel
+        - -initrd
+        - /var/lib/pawaanpu-hostd/images/initramfs
+        - -append
+        - root=/dev/vda rootfstype=ext4 console=ttyS0 net.ifnames=0 cgroup_no_v1=all
+        - -netdev
+        - tap,id=lan,ifname=incus-tap3,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=lan,mac=52:54:00:78:00:03
+        - -netdev
+        - tap,id=trunk,ifname=incus-trk3,script=no,downscript=no
+        - -device
+        - virtio-net-pci,netdev=trunk,mac=52:54:00:78:01:03
+manage:
+  access:
+    - users: [alice]
+      flavors: [incus-1, incus-2, incus-3]
+      persistent: [incus-1, incus-2, incus-3]

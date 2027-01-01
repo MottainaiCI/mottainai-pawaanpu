@@ -1,0 +1,108 @@
+# A node, and the resources of the cluster. It starts from the project lxd-setup of
+# lxd-compose-galaxy: the flags decide which steps to execute.
+version: "1"
+
+template_engine:
+  engine: mottainai
+
+include_networks_files:
+  - ../networks/web.yml
+  - ../networks/k3s.yml
+
+include_profiles_files:
+  - ../profiles/default.yml
+  - ../profiles/net-web.yml
+  - ../profiles/vlan200.yml
+  - ../profiles/vlan300.yml
+  - ../profiles/k3s.yml
+
+{{ $v := .Values }}
+projects:
+  - name: incus-setup
+    description: |
+      Setup of a node and of the resources of the cluster. Execute it on the node.
+
+    groups:
+      # Only hooks on this node: the flags select the steps.
+      - name: setup
+        description: Setup of the node and of the resources
+        connection: {{ $v.connection }}
+        connection_type: {{ if eq $v.platform "lxd" }}lxd-6{{ else }}incus{{ end }}
+        nodes: []
+
+        hooks:
+{{- if eq $v.os "macaroni" }}
+          - event: pre-group
+            node: host
+            flags: [install_packages]
+            commands:
+              - anise repo update
+              - anise install -y app-emulation/{{ $v.platform }} net-misc/openvswitch net-misc/ovn app-arch/gzip{{ if eq $v.platform "incus" }} www-apps/incus-ui{{ end }}
+{{- end }}
+
+          # Open vSwitch, OVN and the bridges, then Incus or LXD.
+          - event: pre-group
+            node: host
+            flags: [setup_ovn]
+            commands:
+              - >-
+                printf '%s\n' 'nodes="{{ range $v.nodes }}{{ .address }} {{ end }}"'
+                'trunk={{ $v.trunk }}' 'pool={{ $v.pool }}'
+                'uplink_gateway={{ $v.uplink.gateway }}' 'uplink_ranges={{ $v.uplink.ranges }}'
+                'uplink_routes={{ $v.uplink.routes }}' 'uplink_dns={{ $v.uplink.dns }}'
+                > ../../nodes/cluster.env
+              - cd ../../nodes && bash ./ovn.sh && bash ./bridges.sh
+{{- if eq $v.platform "incus" }}
+
+          # The web interface, on each node before the cluster: a restart of Incus cancels the
+          # tokens of who must still join.
+          - event: pre-group
+            node: host
+            flags: [setup_ui]
+            commands:
+              - cd ../../nodes && bash ./ui.sh
+{{- end }}
+
+          # On the first node.
+          - event: pre-group
+            node: host
+            flags: [create_cluster]
+            commands:
+              - cd ../../nodes && bash ./init.sh create
+
+          # On the others, with the token in the variable CLUSTER_TOKEN.
+          - event: pre-group
+            node: host
+            flags: [join_cluster]
+            commands:
+              - cd ../../nodes && bash ./init.sh join "$CLUSTER_TOKEN"
+
+
+          # Once, from any node. The network comes before the profiles that use it.
+          - event: pre-group
+            node: host
+            flags: [setup_resources]
+            commands:
+              - cd ../../nodes && bash ./init.sh uplink
+              - lxd-compose network create incus-setup -a
+              - cd ../../nodes && bash ./init.sh wait web k3s
+              - lxd-compose profile create incus-setup -a -u
+
+      # A container for each node, to verify that everything works.
+      - name: test
+        description: Containers on the network web
+        connection: {{ $v.connection }}
+        connection_type: {{ if eq $v.platform "lxd" }}lxd-6{{ else }}incus{{ end }}
+        common_profiles: [default, net-web]
+        ephemeral: true
+        nodes:
+{{- range $i, $node := $v.nodes }}
+          - name: test-{{ $i }}
+            image_source: alpine/3.22
+            image_remote_server: images
+            entrypoint: [/bin/sh, -c]
+            hooks:
+              - event: post-node-sync
+                commands:
+                  - for i in $(seq 20); do ping -c1 -W1 {{ $v.uplink.dns }} && exit 0; sleep 1; done; exit 1
+{{- end }}

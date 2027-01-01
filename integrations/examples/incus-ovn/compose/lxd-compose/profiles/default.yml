@@ -1,0 +1,7 @@
+name: default
+description: Disk in the local storage pool
+devices:
+  root:
+    type: disk
+    path: /
+    pool: {{ .Values.pool | default "local" }}

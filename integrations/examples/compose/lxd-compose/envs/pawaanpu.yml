@@ -18,6 +18,7 @@ projects:
       - name: nodes
         description: The containers with the daemon
         connection: {{ .Values.connection }}
+        connection_type: {{ .Values.connection_type | default "incus" }}
         common_profiles: [default]
         ephemeral: false
         config:

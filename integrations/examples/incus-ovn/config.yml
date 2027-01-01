@@ -1,0 +1,31 @@
+# Configuration of mottainai-pawaanpu inside the machines: /etc/mottainai-pawaanpu/config.yml
+agent:
+  name: vm
+transports:
+  vsock:
+    enabled: true
+    access:
+      # Without a profile the commands administer the node: maintenance and monitoring.
+      isolation_allowed: [build, incus]
+isolation_profiles:
+  # To compile or to execute programs that don't administer the cluster.
+  build:
+    network: none
+    limits: {memory: 256MiB, cpu_millis: 1000, pids: 128}
+  # Only the API of Incus or LXD, through the proxy of the daemon. What a command can do depends on
+  # its certificate: give it one that is restricted to a project.
+  incus:
+    network: proxy
+    proxy:
+      allow_private: ["10.78.0.11:8443", "10.78.0.12:8443", "10.78.0.13:8443"]
+    limits: {memory: 256MiB, cpu_millis: 1000, pids: 128}
+# For Prometheus, only from the node.
+metrics:
+  enabled: true
+  address: 127.0.0.1:9464
+# The machines contain only the cluster.
+execution:
+  user: root
+  allow_root: true
+  # The limits of the profiles. With systemd it isn't necessary to define it here.
+  cgroup_parent: /sys/fs/cgroup/mottainai-pawaanpu

@@ -1,0 +1,13 @@
+name: vlan300
+description: Card on the VLAN 300 of the trunk, without OVN
+devices:
+  eth0:
+    type: nic
+    name: eth0
+    nictype: bridged
+    parent: br-vlan
+    vlan: "300"
+  root:
+    type: disk
+    path: /
+    pool: {{ .Values.pool | default "local" }}
