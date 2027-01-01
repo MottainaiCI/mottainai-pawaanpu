@@ -229,6 +229,7 @@ type Manager struct {
 	secrets   *secrets.Manager
 	cgroups   *resources.Cgroups
 	slots     resources.Semaphore
+	owners    resources.Counter // Running.
 
 	mu         sync.Mutex
 	closed     bool
@@ -365,12 +366,18 @@ func (m *Manager) Start(id *security.Identity, sessionID string, ws *workspace.W
 		ws.Release()
 		return nil, errs.Exhausted("too many executions")
 	}
+	if ok, _ := m.owners.TryAdd(e.Owner, id.Limits.MaxExecutions, 0); !ok {
+		m.slots.Release()
+		ws.Release()
+		return nil, errs.Identity("max_executions", id.Limits.MaxExecutions)
+	}
 	if err := m.start(id, e, ws, req, dir, limits); err != nil {
 		m.secrets.Release(e.ID)
 		m.logs.Remove(e.ID)
 		if e.cgroup != nil {
 			e.cgroup.Remove()
 		}
+		m.owners.Remove(e.Owner)
 		m.slots.Release()
 		ws.Release()
 		return nil, errs.FromOS(err)
@@ -416,7 +423,7 @@ func (m *Manager) start(id *security.Identity, e *Execution, ws *workspace.Works
 	if sandbox {
 		visible = isolation.SecretsDir
 	}
-	secretsDir, secretEnv, err := m.secrets.Prepare(id, e.ID, e.runAs, visible, req.Secrets)
+	secretsDir, secretEnv, err := m.secrets.Prepare(id, e.ID, e.WorkspaceID, e.runAs, visible, req.Secrets)
 	if err != nil {
 		return err
 	}
@@ -691,6 +698,7 @@ func (m *Manager) supervise(e *Execution, ws *workspace.Workspace, cmd *exec.Cmd
 	e.mu.Unlock()
 
 	ws.Release()
+	m.owners.Remove(e.Owner)
 	m.slots.Release()
 	sev := eventspb.Severity_SEVERITY_INFO
 	if code != 0 {

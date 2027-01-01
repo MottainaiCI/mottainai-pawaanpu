@@ -28,6 +28,7 @@ import (
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/events"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/filesystem"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/isolation"
+	"github.com/MottainaiCI/mottainai-pawaanpu/internal/resources"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/security"
 	controlpb "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control"
 )
@@ -158,6 +159,8 @@ type Manager struct {
 	events        *events.Manager
 	isolation     Isolation
 	onDestroy     func(id string)
+	max           int // Workspaces of all the clients, 0: unlimited.
+	owners        resources.Counter
 
 	mu         sync.Mutex
 	nextUID    uint32
@@ -336,14 +339,14 @@ func (m *Manager) release(id string) {
 	m.mu.Unlock()
 }
 
-func NewManager(dir string, runAs *security.RunAs, policy controlpb.SessionPolicy, iso Isolation,
+func NewManager(dir string, runAs *security.RunAs, policy controlpb.SessionPolicy, max int, iso Isolation,
 	ev *events.Manager) (*Manager, error) {
 	// The processes must be able to reach their workspace but not to list
 	// the others.
 	if err := os.MkdirAll(dir, 0711); err != nil {
 		return nil, err
 	}
-	m := &Manager{dir: dir, runAs: runAs, defaultPolicy: policy, events: ev, isolation: iso,
+	m := &Manager{dir: dir, runAs: runAs, defaultPolicy: policy, max: max, events: ev, isolation: iso,
 		workspaces: map[string]*Workspace{}, uids: map[string]uint32{}, specs: map[string]Isolated{}}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -399,6 +402,7 @@ func (m *Manager) load(id string) error {
 		}
 	}
 	m.workspaces[id] = w
+	m.owners.Add(w.info.Owner)
 	m.register(w)
 	return nil
 }
@@ -416,7 +420,7 @@ func validLabels(labels map[string]string) error {
 }
 
 // Create creates an empty workspace.
-func (m *Manager) Create(id *security.Identity, req *controlpb.CreateWorkspaceRequest) (*Workspace, error) {
+func (m *Manager) Create(id *security.Identity, req *controlpb.CreateWorkspaceRequest) (_ *Workspace, err error) {
 	if len(req.Name) > 256 {
 		return nil, errs.Invalid("name too long")
 	}
@@ -427,6 +431,17 @@ func (m *Manager) Create(id *security.Identity, req *controlpb.CreateWorkspaceRe
 	if policy == controlpb.SessionPolicy_SESSION_POLICY_UNSPECIFIED {
 		policy = m.defaultPolicy
 	}
+	switch ok, total := m.owners.TryAdd(id.Name, id.Limits.MaxWorkspaces, m.max); {
+	case !ok:
+		return nil, errs.Identity("max_workspaces", id.Limits.MaxWorkspaces)
+	case !total:
+		return nil, errs.Exhausted("too many workspaces")
+	}
+	defer func() {
+		if err != nil {
+			m.owners.Remove(id.Name)
+		}
+	}()
 	spec, release, err := m.isolate(id, req.Isolation)
 	if err != nil {
 		return nil, err
@@ -617,6 +632,7 @@ func (m *Manager) destroy(id *security.Identity, wid, reason string) error {
 	m.mu.Lock()
 	delete(m.workspaces, wid)
 	m.mu.Unlock()
+	m.owners.Remove(w.Info().Owner)
 	w.root.Close()
 	if m.onDestroy != nil {
 		m.onDestroy(wid)

@@ -128,6 +128,19 @@ func (m *Manager) Open(id security.Identity, clientName string, ttl time.Duratio
 		s.cancel(nil)
 		return nil, "", nil, errs.Exhausted("too many sessions")
 	}
+	if max := id.Limits.MaxSessions; max > 0 {
+		n := 0
+		for _, o := range m.sessions {
+			if o.Identity.Name == id.Name {
+				n++
+			}
+		}
+		if n >= max {
+			m.mu.Unlock()
+			s.cancel(nil)
+			return nil, "", nil, errs.Identity("max_sessions", max)
+		}
+	}
 	m.sessions[s.ID] = s
 	s.expires = s.end(ttl)
 	s.timer = time.AfterFunc(security.CheckAfter(s.expires), func() { m.expire(s) })

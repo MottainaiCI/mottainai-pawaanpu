@@ -132,8 +132,9 @@ func New(c *core.Runtime, o Options) *PlaneServer {
 	options := []grpc.ServerOption{
 		grpc.Creds(o.Credentials),
 		grpc.UnaryInterceptor(s.unary), grpc.StreamInterceptor(s.stream),
-		grpc.ConnectionTimeout(20 * time.Second), grpc.MaxHeaderListSize(16 << 10),
-		grpc.KeepaliveParams(keepalive.ServerParameters{Time: 30 * time.Second, Timeout: 20 * time.Second}),
+		grpc.ConnectionTimeout(c.Config.Limits.PerConnection.HandshakeTimeout), grpc.MaxHeaderListSize(16 << 10),
+		grpc.KeepaliveParams(keepalive.ServerParameters{Time: 30 * time.Second, Timeout: 20 * time.Second,
+			MaxConnectionIdle: c.Config.Limits.PerConnection.IdleTimeout}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{MinTime: 10 * time.Second, PermitWithoutStream: true}),
 	}
 	switch o.Plane {

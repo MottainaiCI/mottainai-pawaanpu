@@ -55,6 +55,8 @@ type Identity struct {
 	IsolationAllowed []string
 	// Permissions are the operations permitted on the transport in use.
 	Permissions *permission.Set
+	// Limits are the max resources of the client on the transport in use.
+	Limits config.IdentityLimits
 }
 
 // CanAccess returns true if the identity can use a resource of the owner.
@@ -81,6 +83,9 @@ type Policy struct {
 	identities map[string]*permission.Set
 	isolation  map[string]string // By identity.
 	allowed    map[string][]string
+	// Limits of the clients, like the permissions.
+	defLimits, delegatedLimits config.IdentityLimits
+	limits                     map[string]config.IdentityLimits
 }
 
 // DelegatedPrefix is the prefix of the identities certified by a gateway.
@@ -90,16 +95,18 @@ const DelegatedPrefix = "delegated:"
 // the delegated identities.
 func NewPolicy(cfg *config.Config, access config.AccessConfig, unixSocket bool, delegation []*x509.Certificate) (*Policy, error) {
 	p := &Policy{access: access, unix: unixSocket, delegation: delegation, identities: map[string]*permission.Set{},
-		isolation: map[string]string{}, allowed: map[string][]string{}}
+		isolation: map[string]string{}, allowed: map[string][]string{}, limits: map[string]config.IdentityLimits{}}
 	var err error
 	if p.def, err = cfg.Permissions(access.Policy); err != nil {
 		return nil, err
 	}
-	p.delegated = p.def
+	p.delegated, p.defLimits = p.def, cfg.IdentityLimits(access.Policy)
+	p.delegatedLimits = p.defLimits
 	if access.DelegatedPolicy != "" {
 		if p.delegated, err = cfg.Permissions(access.DelegatedPolicy); err != nil {
 			return nil, err
 		}
+		p.delegatedLimits = cfg.IdentityLimits(access.DelegatedPolicy)
 	}
 	for _, i := range access.Identities {
 		if len(i.IsolationAllowed) > 0 {
@@ -114,6 +121,7 @@ func NewPolicy(cfg *config.Config, access config.AccessConfig, unixSocket bool, 
 		if p.identities[i.Name], err = cfg.Permissions(i.Policy); err != nil {
 			return nil, err
 		}
+		p.limits[i.Name] = cfg.IdentityLimits(i.Policy)
 	}
 	return p, nil
 }
@@ -185,9 +193,9 @@ func (p *Policy) Authenticate(ctx context.Context) (*Identity, error) {
 	if !allowed {
 		return nil, status.Error(codes.PermissionDenied, "client not authorized")
 	}
-	permissions, profile := p.def, p.access.Isolation
+	permissions, limits, profile := p.def, p.defLimits, p.access.Isolation
 	if delegated {
-		permissions = p.delegated
+		permissions, limits = p.delegated, p.delegatedLimits
 		if v := p.access.DelegatedIsolation; v != "" {
 			profile = v
 		}
@@ -200,17 +208,18 @@ func (p *Policy) Authenticate(ctx context.Context) (*Identity, error) {
 		selectable = v
 	}
 	if s, ok := p.identities[id]; ok {
-		permissions = s
+		permissions, limits = s, p.limits[id]
 	}
 	if admin && p.Namespace == "" {
 		permissions = permissions.Administrator()
+		limits = config.IdentityLimits{} // It must always be able to intervene.
 	}
 	if ns := p.Namespace; ns != "" {
 		// Also the key: a session can't be used from another namespace.
 		prefix, key = ns+"/"+prefix, ns+"/"+key
 	}
 	return &Identity{Name: prefix + id, Key: key, Admin: admin, Namespace: p.Namespace,
-		Isolation: profile, IsolationAllowed: selectable, Permissions: permissions,
+		Isolation: profile, IsolationAllowed: selectable, Permissions: permissions, Limits: limits,
 		Expires: expires, chain: chain}, nil
 }
 

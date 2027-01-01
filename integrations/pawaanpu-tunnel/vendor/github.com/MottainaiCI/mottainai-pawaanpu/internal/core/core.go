@@ -190,7 +190,7 @@ func New(ctx context.Context, cfg *config.Config, log *logrus.Logger, rl *logs.R
 	iso := workspace.Isolation{Profiles: r.Profiles, UIDStart: cfg.Execution.IsolationUIDStart,
 		UIDCount: cfg.Execution.IsolationUIDCount, RootfsMax: cfg.Execution.IsolationRootfsMax, Mount: r.roots.Mount, Unsupported: r.IsolationError,
 		RootfsUnsupported: rootfsError}
-	if r.Workspaces, err = workspace.NewManager(filepath.Join(state, "workspaces"), runAs, policy, iso, r.Events); err != nil {
+	if r.Workspaces, err = workspace.NewManager(filepath.Join(state, "workspaces"), runAs, policy, cfg.Workspaces.MaxWorkspaces, iso, r.Events); err != nil {
 		return
 	}
 	if r.Secrets, err = secrets.NewManager(cfg.Secrets, cfg.Agent.RuntimeDir, r.Events); err != nil {
@@ -207,6 +207,7 @@ func New(ctx context.Context, cfg *config.Config, log *logrus.Logger, rl *logs.R
 		r.Executions.Forget(id)
 		r.networks.Remove(id)
 		r.roots.Remove(id)
+		r.Secrets.WorkspaceRemoved(id)
 	})
 	r.Profiles.Bind(r.Workspaces, func(ctx context.Context, id string) error {
 		if err := r.Executions.CancelWorkspace(ctx, id); err != nil {

@@ -35,6 +35,11 @@ func Precondition(format string, a ...interface{}) error {
 	return status.Errorf(codes.FailedPrecondition, format, a...)
 }
 
+// Identity is the error of a limit of limits.per_identity or of a policy.
+func Identity(key string, max int) error {
+	return Exhausted("limit of the identity reached: %s is %d", key, max)
+}
+
 func Exhausted(format string, a ...interface{}) error {
 	return New(codes.ResourceExhausted, commonpb.ErrorReason_ERROR_REASON_LIMIT, format, a...)
 }

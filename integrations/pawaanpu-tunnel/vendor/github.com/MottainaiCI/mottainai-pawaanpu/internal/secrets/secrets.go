@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,10 +26,12 @@ import (
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/events"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/resources"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/security"
+	commonpb "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/common"
 	controlpb "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control"
 	eventspb "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/events"
 
 	"golang.org/x/sys/unix"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -50,11 +53,14 @@ type secret struct {
 	timer            *time.Timer
 	files            map[string]string // Execution id -> path.
 	envs             map[string]bool   // Executions with the value on the environment.
+	outdated         map[string]bool   // As envs, with a previous value.
+	workspace        string            // The only one where it can be used, optional.
 }
 
 func (s *secret) proto() *controlpb.Secret {
 	ans := &controlpb.Secret{Id: s.id, Name: s.name, State: s.state,
-		CreatedAt: timestamppb.New(s.created), ExpiresAt: timestamppb.New(s.expires)}
+		CreatedAt: timestamppb.New(s.created), ExpiresAt: timestamppb.New(s.expires), WorkspaceId: s.workspace,
+		OutdatedExecutionIds: slices.Sorted(maps.Keys(s.outdated))}
 	for id := range s.files {
 		ans.ExecutionIds = append(ans.ExecutionIds, id)
 	}
@@ -81,7 +87,8 @@ type Manager struct {
 // user is who reads the files of an execution.
 type user struct {
 	*security.RunAs
-	dir string // Path of the directory for the process.
+	dir       string // Path of the directory for the process.
+	workspace string
 }
 
 // NewManager prepares the directory of the files. It fails without a tmpfs:
@@ -115,34 +122,123 @@ func NewManager(cfg config.SecretsConfig, runtimeDir string, ev *events.Manager)
 	return nil, fmt.Errorf("no tmpfs available for the secrets")
 }
 
-// Inject stores a new secret.
-func (m *Manager) Inject(id *security.Identity, name string, value []byte, ttl time.Duration) (*controlpb.Secret, error) {
-	if name == "" || len(name) > 256 {
-		return nil, errs.Invalid("invalid name of the secret")
+// Options of a new secret.
+type Options struct {
+	Name  string
+	Value []byte
+	TTL   time.Duration // 0: the default.
+	// WorkspaceID, optional, is the only workspace where it can be used.
+	WorkspaceID string
+	// Replace updates the active secret of the workspace with the same name.
+	Replace bool
+}
+
+// Inject stores a secret. It returns true if it replaced the value of another.
+func (m *Manager) Inject(id *security.Identity, o Options) (*controlpb.Secret, bool, error) {
+	if o.Name == "" || len(o.Name) > 256 {
+		return nil, false, errs.Invalid("invalid name of the secret")
 	}
-	if len(value) == 0 || uint64(len(value)) > uint64(m.cfg.MaxSize) {
-		return nil, errs.Invalid("the secret must be between 1 byte and %s", m.cfg.MaxSize)
+	if len(o.Value) == 0 || uint64(len(o.Value)) > uint64(m.cfg.MaxSize) {
+		return nil, false, errs.Invalid("the secret must be between 1 byte and %s", m.cfg.MaxSize)
 	}
-	if ttl <= 0 {
-		ttl = m.cfg.DefaultTTL
+	if o.Replace && o.WorkspaceID == "" {
+		return nil, false, errs.Invalid("only a secret of a workspace can be replaced")
+	}
+	if o.TTL <= 0 {
+		o.TTL = m.cfg.DefaultTTL
+	}
+	if max := m.cfg.MaxTTL; max > 0 && o.TTL > max {
+		return nil, false, errs.Invalid("the duration of the secret is over the limit of %s", max)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(m.secrets) >= m.cfg.MaxSecrets && !m.purge() {
-		return nil, errs.Exhausted("too many secrets")
+	own := 0
+	for _, s := range m.secrets {
+		if s.state != controlpb.SecretState_SECRET_STATE_ACTIVE || s.owner != id.Name {
+			continue
+		}
+		own++
+		if o.WorkspaceID == "" || s.workspace != o.WorkspaceID || s.name != o.Name {
+			continue
+		}
+		if !o.Replace {
+			return nil, false, errs.New(codes.AlreadyExists, commonpb.ErrorReason_ERROR_REASON_UNSPECIFIED,
+				"the workspace %s already has the secret %s: replace or revoke it", s.workspace, s.name)
+		}
+		if err := m.replace(s, o.Value, o.TTL); err != nil {
+			return nil, false, errs.FromOS(err)
+		}
+		return s.proto(), true, nil
 	}
-	now := time.Now()
-	s := &secret{id: security.NewID("sec"), name: name, owner: id.Name, value: bytes.Clone(value),
-		state: controlpb.SecretState_SECRET_STATE_ACTIVE, created: now, expires: now.Add(ttl),
-		files: map[string]string{}, envs: map[string]bool{}}
+	if max := id.Limits.MaxSecrets; max > 0 && own >= max {
+		return nil, false, errs.Identity("max_secrets", max)
+	}
+	if len(m.secrets) >= m.cfg.MaxSecrets && !m.purge() {
+		return nil, false, errs.Exhausted("too many secrets")
+	}
+	s := &secret{id: security.NewID("sec"), name: o.Name, owner: id.Name, workspace: o.WorkspaceID,
+		state: controlpb.SecretState_SECRET_STATE_ACTIVE, created: time.Now(),
+		files: map[string]string{}, envs: map[string]bool{}, outdated: map[string]bool{}}
 	m.secrets[s.id] = s
+	m.set(s, o.Value, o.TTL)
+	m.publish("secret.injected", s, eventspb.Severity_SEVERITY_INFO)
+	return s.proto(), false, nil
+}
+
+// set defines the value and the expiration.
+func (m *Manager) set(s *secret, value []byte, ttl time.Duration) {
+	if s.timer != nil {
+		s.timer.Stop()
+	}
+	clear(s.value)
+	s.value, s.expires = bytes.Clone(value), time.Now().Add(ttl)
 	s.timer = time.AfterFunc(ttl, func() {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		m.end(s, controlpb.SecretState_SECRET_STATE_EXPIRED, "secret.expired")
+		// A replacement could arrive when the previous timer was already fired.
+		if !time.Now().Before(s.expires) {
+			m.end(s, controlpb.SecretState_SECRET_STATE_EXPIRED, "secret.expired")
+		}
 	})
-	m.publish("secret.injected", s, eventspb.Severity_SEVERITY_INFO)
-	return s.proto(), nil
+}
+
+// replace updates a secret and its files. A process reads the previous value or
+// the new one, never a part of them.
+func (m *Manager) replace(s *secret, value []byte, ttl time.Duration) error {
+	staged := map[string]string{}
+	defer func() {
+		for tmp := range staged {
+			os.Remove(tmp)
+		}
+	}()
+	for execID, path := range s.files {
+		tmp, err := m.stage(execID, value)
+		if err != nil {
+			return err
+		}
+		staged[tmp] = path
+	}
+	for tmp, path := range staged {
+		if err := os.Rename(tmp, path); err != nil {
+			return err
+		}
+		delete(staged, tmp)
+	}
+	maps.Copy(s.outdated, s.envs)
+	m.set(s, value, ttl)
+	m.publish("secret.replaced", s, eventspb.Severity_SEVERITY_INFO)
+	return nil
+}
+
+// WorkspaceRemoved deletes the secrets of a workspace.
+func (m *Manager) WorkspaceRemoved(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.secrets {
+		if s.workspace == id {
+			m.end(s, controlpb.SecretState_SECRET_STATE_REVOKED, "secret.revoked")
+		}
+	}
 }
 
 // purge removes the oldest secret no longer active.
@@ -196,13 +292,22 @@ func (m *Manager) active(id *security.Identity, sid string) (*secret, error) {
 	return s, err
 }
 
+// usable is like active for an execution of a workspace.
+func (m *Manager) usable(id *security.Identity, sid, workspace string) (*secret, error) {
+	s, err := m.active(id, sid)
+	if err == nil && s.workspace != "" && s.workspace != workspace {
+		err = errs.Precondition("the secret %s can be used only in the workspace %s", sid, s.workspace)
+	}
+	return s, err
+}
+
 // Path returns the directory of an execution on the machine.
 func (m *Manager) Path(execID string) string { return filepath.Join(m.dir, execID) }
 
 // Prepare writes the files of an execution and returns the environment. The
 // directory is created also without secrets, for AttachSecret. visible is its
 // path for the process, if it's different.
-func (m *Manager) Prepare(id *security.Identity, execID string, u *security.RunAs, visible string, refs []*controlpb.SecretRef) (string, map[string]string, error) {
+func (m *Manager) Prepare(id *security.Identity, execID, workspace string, u *security.RunAs, visible string, refs []*controlpb.SecretRef) (string, map[string]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	dir := filepath.Join(m.dir, execID)
@@ -212,7 +317,7 @@ func (m *Manager) Prepare(id *security.Identity, execID string, u *security.RunA
 	if visible == "" {
 		visible = dir
 	}
-	m.users[execID] = user{u, visible}
+	m.users[execID] = user{u, visible, workspace}
 	env := map[string]string{}
 	err := func() error {
 		if u.Switch {
@@ -225,7 +330,7 @@ func (m *Manager) Prepare(id *security.Identity, execID string, u *security.RunA
 			}
 		}
 		for _, r := range refs {
-			s, err := m.active(id, r.SecretId)
+			s, err := m.usable(id, r.SecretId, workspace)
 			if err != nil {
 				return err
 			}
@@ -267,35 +372,46 @@ func (m *Manager) write(s *secret, execID, file string) (string, error) {
 	if !ok {
 		return "", errs.Precondition("the execution %s is finished", execID)
 	}
-	// The process could wait for the file: it appears only when it's complete.
-	path, tmp := filepath.Join(m.dir, execID, file), filepath.Join(m.dir, "."+execID)
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0400)
+	tmp, err := m.stage(execID, s.value)
 	if err != nil {
 		return "", err
 	}
 	defer os.Remove(tmp)
-	_, err = f.Write(s.value)
-	if err == nil && u.Switch {
-		err = f.Chown(int(u.UID), int(u.GID))
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Link(tmp, path) // Unlike a rename it never replaces a file.
-	}
-	if err != nil {
+	path := filepath.Join(m.dir, execID, file)
+	if err := os.Link(tmp, path); err != nil { // Unlike a rename it never replaces a file.
 		return "", err
 	}
 	s.files[execID] = path
 	return filepath.Join(u.dir, file), nil
 }
 
+// stage writes a value on a temporary file: the process could wait for the file,
+// that must appear only when it's complete.
+func (m *Manager) stage(execID string, value []byte) (string, error) {
+	u, tmp := m.users[execID], filepath.Join(m.dir, "."+execID)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY|unix.O_NOFOLLOW, 0400)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(value)
+	if err == nil && u.Switch {
+		err = f.Chown(int(u.UID), int(u.GID))
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return "", err
+	}
+	return tmp, nil
+}
+
 // Attach writes a secret for a running execution.
 func (m *Manager) Attach(id *security.Identity, sid, execID, file string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s, err := m.active(id, sid)
+	s, err := m.usable(id, sid, m.users[execID].workspace)
 	if err != nil {
 		return "", err
 	}
@@ -339,6 +455,7 @@ func (m *Manager) release(execID string) {
 	for _, s := range m.secrets {
 		delete(s.files, execID)
 		delete(s.envs, execID)
+		delete(s.outdated, execID)
 	}
 }
 

@@ -80,15 +80,21 @@ func (SecretState) EnumDescriptor() ([]byte, []int) {
 }
 
 type Secret struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	State         SecretState            `protobuf:"varint,3,opt,name=state,proto3,enum=mottainai.pawaanpu.v1.control.SecretState" json:"state,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
-	ExecutionIds  []string               `protobuf:"bytes,6,rep,name=execution_ids,json=executionIds,proto3" json:"execution_ids,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Id           string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name         string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	State        SecretState            `protobuf:"varint,3,opt,name=state,proto3,enum=mottainai.pawaanpu.v1.control.SecretState" json:"state,omitempty"`
+	CreatedAt    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	ExpiresAt    *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	ExecutionIds []string               `protobuf:"bytes,6,rep,name=execution_ids,json=executionIds,proto3" json:"execution_ids,omitempty"`
+	// workspace_id is defined if the secret can be used only there: it's removed
+	// with the workspace.
+	WorkspaceId string `protobuf:"bytes,7,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	// outdated_execution_ids are the executions that have a previous value, replaced
+	// later, in their environment.
+	OutdatedExecutionIds []string `protobuf:"bytes,8,rep,name=outdated_execution_ids,json=outdatedExecutionIds,proto3" json:"outdated_execution_ids,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Secret) Reset() {
@@ -163,11 +169,32 @@ func (x *Secret) GetExecutionIds() []string {
 	return nil
 }
 
+func (x *Secret) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *Secret) GetOutdatedExecutionIds() []string {
+	if x != nil {
+		return x.OutdatedExecutionIds
+	}
+	return nil
+}
+
 type InjectSecretRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Value         []byte                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
-	Ttl           *durationpb.Duration   `protobuf:"bytes,3,opt,name=ttl,proto3" json:"ttl,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Value []byte                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	Ttl   *durationpb.Duration   `protobuf:"bytes,3,opt,name=ttl,proto3" json:"ttl,omitempty"`
+	// workspace_id, optional, binds the secret to a workspace. There the name of an
+	// active secret of the client is unique.
+	WorkspaceId string `protobuf:"bytes,4,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	// replace, only with workspace_id, updates the value and the expiration of the
+	// active secret with the same name, that maintains its id. Its files in the running
+	// executions are replaced too. Without an active secret it creates a new one.
+	Replace       bool `protobuf:"varint,5,opt,name=replace,proto3" json:"replace,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -223,9 +250,24 @@ func (x *InjectSecretRequest) GetTtl() *durationpb.Duration {
 	return nil
 }
 
+func (x *InjectSecretRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *InjectSecretRequest) GetReplace() bool {
+	if x != nil {
+		return x.Replace
+	}
+	return false
+}
+
 type InjectSecretResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Secret        *Secret                `protobuf:"bytes,1,opt,name=secret,proto3" json:"secret,omitempty"`
+	Replaced      bool                   `protobuf:"varint,2,opt,name=replaced,proto3" json:"replaced,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -265,6 +307,13 @@ func (x *InjectSecretResponse) GetSecret() *Secret {
 		return x.Secret
 	}
 	return nil
+}
+
+func (x *InjectSecretResponse) GetReplaced() bool {
+	if x != nil {
+		return x.Replaced
+	}
+	return false
 }
 
 type AttachSecretRequest struct {
@@ -727,7 +776,7 @@ var File_v1_control_secrets_proto protoreflect.FileDescriptor
 
 const file_v1_control_secrets_proto_rawDesc = "" +
 	"\n" +
-	"\x18v1/control/secrets.proto\x12\x1dmottainai.pawaanpu.v1.control\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18v1/common/identity.proto\"\x89\x02\n" +
+	"\x18v1/control/secrets.proto\x12\x1dmottainai.pawaanpu.v1.control\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x18v1/common/identity.proto\"\xe2\x02\n" +
 	"\x06Secret\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12@\n" +
@@ -736,13 +785,18 @@ const file_v1_control_secrets_proto_rawDesc = "" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12#\n" +
-	"\rexecution_ids\x18\x06 \x03(\tR\fexecutionIds\"l\n" +
+	"\rexecution_ids\x18\x06 \x03(\tR\fexecutionIds\x12!\n" +
+	"\fworkspace_id\x18\a \x01(\tR\vworkspaceId\x124\n" +
+	"\x16outdated_execution_ids\x18\b \x03(\tR\x14outdatedExecutionIds\"\xa9\x01\n" +
 	"\x13InjectSecretRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\fR\x05value\x12+\n" +
-	"\x03ttl\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\"U\n" +
+	"\x03ttl\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x03ttl\x12!\n" +
+	"\fworkspace_id\x18\x04 \x01(\tR\vworkspaceId\x12\x18\n" +
+	"\areplace\x18\x05 \x01(\bR\areplace\"q\n" +
 	"\x14InjectSecretResponse\x12=\n" +
-	"\x06secret\x18\x01 \x01(\v2%.mottainai.pawaanpu.v1.control.SecretR\x06secret\"i\n" +
+	"\x06secret\x18\x01 \x01(\v2%.mottainai.pawaanpu.v1.control.SecretR\x06secret\x12\x1a\n" +
+	"\breplaced\x18\x02 \x01(\bR\breplaced\"i\n" +
 	"\x13AttachSecretRequest\x12\x1b\n" +
 	"\tsecret_id\x18\x01 \x01(\tR\bsecretId\x12!\n" +
 	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\x12\x12\n" +
