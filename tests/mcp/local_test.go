@@ -82,6 +82,33 @@ func TestLocalLinks(t *testing.T) {
 	}()
 	ws := c.ok("workspace_create", object{})["id"]
 	c.ok("file_write", object{"workspace_id": ws, "path": "o/written", "content": "x"})
+	// finished waits for a transfer, that continues in background after the answer.
+	finished := func(a object) {
+		t.Helper()
+		for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+			if s := c.ok("transfer_status", object{"transfer_id": a["transfer_id"]})["state"]; s != "TRANSFER_STATE_RUNNING" && s != "TRANSFER_STATE_PENDING" {
+				return
+			}
+		}
+		t.Fatalf("transfer %v not finished", a["transfer_id"])
+	}
+	// temporary returns what remains of the fetches: the last files are moved after the
+	// end of the transfer.
+	temporary := func() (left []string) {
+		t.Helper()
+		for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+			left = nil
+			for _, d := range []string{filepath.Join(dir, "real"), out} {
+				l, err := filepath.Glob(filepath.Join(d, ".pawaanpu-*"))
+				Must(t, err)
+				left = append(left, l...)
+			}
+			if len(left) == 0 {
+				return nil
+			}
+		}
+		return left
+	}
 	var up, down, valid int
 	n := 100
 	for i := 0; i < n; i++ {
@@ -90,12 +117,7 @@ func TestLocalLinks(t *testing.T) {
 		if e != "" {
 			continue
 		}
-		for j := 0; j < 200; j++ {
-			if s := c.ok("transfer_status", object{"transfer_id": a["transfer_id"]})["state"]; s != "TRANSFER_STATE_RUNNING" && s != "TRANSFER_STATE_PENDING" {
-				break
-			}
-			time.Sleep(2 * time.Millisecond)
-		}
+		finished(a)
 		if _, e := c.tool("file_stat", object{"workspace_id": ws, "path": dst + "/private"}); e == "" {
 			up++
 		} else if _, e := c.tool("file_stat", object{"workspace_id": ws, "path": dst + "/public"}); e == "" {
@@ -103,10 +125,14 @@ func TestLocalLinks(t *testing.T) {
 		}
 	}
 	for i := 0; i < n; i++ {
-		if _, e := c.tool("archive_fetch", object{"workspace_id": ws, "source": "o", "destination": "work:sub/new"}); e != "" {
+		a, e := c.tool("archive_fetch", object{"workspace_id": ws, "source": "o", "destination": "work:sub/new"})
+		if e != "" {
 			continue
 		}
-		time.Sleep(15 * time.Millisecond)
+		finished(a)
+		if left := temporary(); len(left) > 0 {
+			t.Fatalf("temporary directories not removed: %v", left)
+		}
 		if _, err := os.Stat(filepath.Join(out, "new/written")); err == nil {
 			down++
 			Must(t, os.RemoveAll(filepath.Join(out, "new")))
@@ -116,10 +142,6 @@ func TestLocalLinks(t *testing.T) {
 	<-done
 	if up+down > 0 || valid == 0 {
 		t.Errorf("files read outside of the root %d, written %d, valid uploads %d", up, down, valid)
-	}
-	left, err := filepath.Glob(filepath.Join(dir, "real", ".pawaanpu-*"))
-	if err != nil || len(left) > 0 {
-		t.Errorf("temporary directories not removed: %v %v", left, err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "real/new/written")); err != nil {
 		t.Error(err)

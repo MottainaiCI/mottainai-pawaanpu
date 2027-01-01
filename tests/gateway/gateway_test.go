@@ -621,3 +621,30 @@ func TestIsolationProfiles(t *testing.T) {
 		t.Errorf("unexpected answer %v", a)
 	}
 }
+
+func TestSecretOfWorkspace(t *testing.T) {
+	e := start(t, func(c *config.Config) {
+		two := 2
+		c.Policies = map[string]*config.PolicyConfig{"web": {Allow: []string{"*"}, Limits: &config.PolicyLimits{MaxWorkspaces: &two}}}
+		c.Transports.TCP.Access.DelegatedPolicy = "web"
+	}, nil)
+	ws := e.workspace("alice")
+	body := object{"name": "token", "value": []byte("first"), "workspace_id": ws, "ttl": "60s"}
+	s := e.call("alice", "POST", "/secrets", body, 201)
+	e.call("alice", "POST", "/secrets", body, 409)
+	body["value"], body["replace"] = []byte("second"), true
+	if n := e.call("alice", "POST", "/secrets", body, 200); n["id"] != s["id"] || n["workspace_id"] != ws {
+		t.Errorf("unexpected secret %v", n)
+	}
+	id := e.call("alice", "POST", "/executions", object{"workspace_id": ws, "command": []string{"sh", "-c", "test $T = second"},
+		"secrets": []object{{"secret_id": s["id"], "env": "T"}}}, 202)["id"].(string)
+	if x := e.call("alice", "GET", "/executions/"+id+"/wait", nil, 200); x["exit_code"] != nil && x["exit_code"] != 0.0 {
+		t.Errorf("unexpected execution %v", x)
+	}
+	// Every user of the gateway has its own limits.
+	e.workspace("alice")
+	if r := fmt.Sprint(e.call("alice", "POST", "/workspaces", object{}, 429)); !strings.Contains(r, "max_workspaces is 2") {
+		t.Errorf("unexpected error %s", r)
+	}
+	e.workspace("bob")
+}
