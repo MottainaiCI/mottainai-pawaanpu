@@ -106,6 +106,11 @@ client certificate and a rule of `manage.access`:
 | `POST /v1/guests/<id>/<action>` | at the end of the script (or of the shutdown): 200, 403, 404, 409 (another action in progress), 501 (hook not defined) or 502 (script failed) |
 | `POST /v1/guests/<id>/drain` `{"reboot", "max_wait_seconds"}`, `undrain` | see [Drain](#drain) |
 
+Every user has its own limits (`manage.limits`): requests in progress, requests that wait
+(`wait_seconds`) and requests for second. Over them the answer is 429 `RESOURCE_EXHAUSTED`. The
+body of a request must arrive within `body_timeout` (408) and be at most 64 KiB (413); the
+operations that follow don't have a deadline.
+
 `pawaanpuctl guest` is the client. The script is executed with the user of hostd, one at a
 time for every guest, and continues also if the client disconnects; its output is only on
 the log of hostd. A machine started directly by a script would be stopped together with the
@@ -135,9 +140,8 @@ machines can't be created, renewed or removed (501): hostd has only the guests a
 * The owner is a name: more certificates with the same name are the same user. The members
   have their identity and a certificate valid `vms.member_validity` (default 1h). When a member is removed hostd signs a
   CRL with the CA of the machine, that contains also the name of the user, and sends it with
-  `RuntimeService.UpdateRevocationList`: the daemon refuses those certificates and ends the sessions and the executions of the user. With
-  a daemon that doesn't support it hostd closes the connections of the machine, and the event
-  `vm.unshared` has a reason: a certificate saved remains valid until its end.
+  `RuntimeService.UpdateRevocationList`: the daemon refuses those certificates and ends the sessions and the executions of the user. See
+  [Revocation](#revocation) if the machine can't receive it.
 * The certificate of a temporary machine ends 5 minutes after it. `renew` signs another one for
   the same key and sends it with `RuntimeService.UpdateCertificate`: the daemon accepts it only
   from the CA that issued the current one, with the same names. Without the confirmation of the
@@ -153,6 +157,34 @@ machines can't be created, renewed or removed (501): hostd has only the guests a
 * They aren't announced to a gateway, because their CA is different.
 * `destroy` on the machines of the others needs an explicit rule: `"*"` doesn't include it.
 * With systemd use `contrib/systemd/examples/hostd-vms.conf`.
+
+* The output of the serial console is in `console.log` and `console.log.1`, in the directory of
+  the machine: together at most `console_size` MiB (default 4), then the oldest is removed.
+
+### Revocation
+
+`DELETE /v1/guests/<id>/members/<user>` always removes the user, that doesn't receive other
+certificates. `revocation` in the answer tells if the machine knows it:
+
+| Status | `revocation` | Meaning |
+|---|---|---|
+| 200 | `revoked` | the machine confirmed, or it isn't running |
+| 202 | `revocation_pending` | the machine didn't confirm, with the `reason` |
+
+* With `revocation_pending` hostd closes the connections of the machine and tries again, after
+  5 seconds and then up to every 30, until the machine confirms. The same request tries
+  immediately. The event `vm.unshared` has the same `state`, and `vm.access_revoked` is the end.
+* In the meantime a certificate saved by the user is valid until its end, at most
+  `vms.member_validity`. With `vms.strict_revocation: true` hostd refuses instead all the
+  connections to the machine, also of its owner (`access_blocked`), until the machine confirms or
+  those certificates expire. In this mode the new connections are refused also during the first
+  attempt. hostd controls only its own listeners: a machine reachable in another way, i.e. for
+  the custom `args`, isn't blocked.
+* The owner sees the users in `revocation_pending` of the guest, the administrator also on
+  `/status`. They are in `machine.yml`, and remain after a restart of hostd.
+* A machine stopped or restarted has another CA: the revocation is completed. A daemon that doesn't
+  support `UpdateRevocationList` never confirms: it's completed at the end of the certificates.
+* `pawaanpuctl guest unshare` waits for the confirmation, up to `--wait`, otherwise it fails.
 
 ### Persistent machines
 
