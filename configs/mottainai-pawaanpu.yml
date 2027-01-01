@@ -18,7 +18,8 @@ transports:
     # access.delegated_policy: for the certificates signed by delegation_ca.
     # access.isolation, access.delegated_isolation: isolation profile of the new
     # workspaces (see isolation_profiles), also for a client of the identities.
-    # access.isolation_allowed: the other profiles that a client can request.
+    # access.isolation_allowed: the other profiles that a client can request. A client
+    # of the identities without this option has the list of the listener, with [] none.
     vsock:
         enabled: true
         ports:
