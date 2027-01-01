@@ -70,6 +70,9 @@ type QEMU struct {
 	Arch   string `yaml:"arch,omitempty"`
 	CPUs   int    `yaml:"cpus,omitempty"`   // Default 2.
 	Memory int    `yaml:"memory,omitempty"` // MiB, default 2048.
+	// ConsoleSize is the max size in MiB, default 4, of the output of the serial
+	// console on the disk of the host: the oldest is removed.
+	ConsoleSize int `yaml:"console_size,omitempty"`
 	// Accel is auto (default: KVM if available), kvm or tcg (emulation).
 	Accel string `yaml:"accel,omitempty"`
 	// Transport is vsock (default) or tcp, on the loopback of the host.
@@ -144,6 +147,9 @@ func (v *QEMU) Validate() error {
 	if v.Memory == 0 {
 		v.Memory = 2048
 	}
+	if v.ConsoleSize == 0 {
+		v.ConsoleSize = defaultConsole
+	}
 	a, ok := archs[v.Arch]
 	if !ok {
 		return fmt.Errorf("unsupported arch %q", v.Arch)
@@ -162,6 +168,8 @@ func (v *QEMU) Validate() error {
 	switch {
 	case v.CPUs < 0 || v.Memory < 0:
 		return errors.New("invalid cpus or memory")
+	case v.ConsoleSize < 0 || v.ConsoleSize > maxConsole:
+		return fmt.Errorf("invalid console_size: it must be between 1 and %d MiB", maxConsole)
 	case v.Arch == "arm64" && v.Firmware == "":
 		return errors.New("the option firmware is mandatory for arm64")
 	case v.Accel == "kvm" && v.Arch != runtime.GOARCH:
@@ -221,10 +229,11 @@ type Machine struct {
 	exited  <-chan struct{} // Closed at the end of QEMU.
 	exitErr func() error    // After exited.
 	monitor *monitor        // Only if persistent.
+	console *console        // Of QEMU.
 	created bool            // With the external command.
 }
 
-// tailBuffer keeps the last output of a process.
+// tailBuffer keeps the last output of a process or of a console.
 type tailBuffer struct {
 	mu   sync.Mutex
 	data []byte
@@ -627,7 +636,7 @@ func (vm *Machine) arguments() ([]string, error) {
 		"-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
 		"-machine", v.Machine + ",accel=" + accel, "-cpu", cpu, "-smp", strconv.Itoa(v.CPUs), "-m", strconv.Itoa(v.Memory) + "M",
 		"-drive", "if=none,id=disk0,format=qcow2,discard=unmap,file=" + path("disk.qcow2"), "-device", "virtio-blk-pci,drive=disk0",
-		"-device", "virtio-rng-pci", "-serial", "file:" + path("console.log")}
+		"-device", "virtio-rng-pci", "-chardev", "socket,id=console0,fd=" + consoleFD, "-serial", "chardev:console0"}
 	if vm.o.Persistent {
 		args = append(args, "-chardev", "socket,id=monitor0,fd="+monitorFD, "-mon", "chardev=monitor0,mode=control")
 	} else {
@@ -698,19 +707,29 @@ func (vm *Machine) boot(ctx context.Context) error {
 		return err
 	}
 	defer log.Close()
+	c, output, err := newConsole(vm.path(consoleFile), vm.def.ConsoleSize)
+	if err != nil {
+		return err
+	}
+	defer output.Close()
+	vm.console = c
 	cmd := exec.Command(vm.def.Qemu, args...)
 	cmd.Stdout, cmd.Stderr = log, log
+	cmd.ExtraFiles = []*os.File{nil, output} // The first is that of the monitor.
 	if vm.o.Persistent {
 		m, qemu, err := newMonitor()
 		if err != nil {
+			output.Close()
+			c.close()
 			return err
 		}
 		defer qemu.Close()
-		cmd.ExtraFiles, vm.monitor = []*os.File{qemu}, m
+		cmd.ExtraFiles[0], vm.monitor = qemu, m
 	}
 	exited, wait, err := spawn(cmd)
 	if err != nil {
 		vm.closeMonitor()
+		vm.console.close()
 		return fmt.Errorf("error on start the virtual machine: %w", err)
 	}
 	vm.exitErr = wait
@@ -741,7 +760,7 @@ func spawn(cmd *exec.Cmd) (<-chan struct{}, func() error, error) {
 // addressInUse returns true if QEMU ended for a CID or a port not available, or
 // if the disk is still used by the process of a caller just killed.
 func (vm *Machine) addressInUse() bool {
-	log, _ := os.ReadFile(vm.path("qemu.log"))
+	log := readTail(vm.path("qemu.log"), 64<<10)
 	return bytes.Contains(log, []byte("in use")) || bytes.Contains(log, []byte("Could not set up host forwarding")) ||
 		bytes.Contains(log, []byte(`Failed to get "write" lock`))
 }
@@ -757,13 +776,18 @@ func (vm *Machine) wait(ctx context.Context) error {
 		}
 		select {
 		case <-vm.exited:
-			log, _ := os.ReadFile(vm.path("qemu.log"))
+			log := readTail(vm.path("qemu.log"), maxTail)
 			return fmt.Errorf("the virtual machine terminated during the boot: %v: %s", vm.exitErr(), tail(log))
 		case <-ctx.Done():
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return ctx.Err()
 			}
-			log, _ := os.ReadFile(vm.path("console.log"))
+			var log []byte
+			if vm.console != nil {
+				log = []byte(vm.console.String())
+			} else { // The external command could write it.
+				log = readTail(vm.path(consoleFile), maxTail)
+			}
 			return fmt.Errorf("the runtime of the virtual machine isn't available after %s: %w\nconsole: %s",
 				vm.def.BootTimeout, err, tail(log))
 		case <-time.After(300 * time.Millisecond):
@@ -772,8 +796,8 @@ func (vm *Machine) wait(ctx context.Context) error {
 }
 
 func tail(b []byte) string {
-	if len(b) > 2048 {
-		b = b[len(b)-2048:]
+	if len(b) > maxTail {
+		b = b[len(b)-maxTail:]
 	}
 	return strings.ToValidUTF8(strings.TrimSpace(string(b)), "?")
 }
@@ -847,6 +871,7 @@ func (vm *Machine) kill() {
 		vm.o.Report("Warn: the process of the virtual machine is still running")
 	}
 	vm.closeMonitor()
+	vm.console.close()
 	vm.cmd = nil
 }
 

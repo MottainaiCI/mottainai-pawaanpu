@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -29,15 +28,8 @@ type monitor struct {
 // newMonitor returns the monitor and the side of QEMU, that must be closed
 // after its start.
 func newMonitor() (*monitor, *os.File, error) {
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	c, qemu, err := socketPair("monitor")
 	if err != nil {
-		return nil, nil, err
-	}
-	own, qemu := os.NewFile(uintptr(fds[0]), "monitor"), os.NewFile(uintptr(fds[1]), "monitor")
-	defer own.Close()
-	c, err := net.FileConn(own)
-	if err != nil {
-		qemu.Close()
 		return nil, nil, err
 	}
 	m := &monitor{conn: c, done: make(chan struct{})}

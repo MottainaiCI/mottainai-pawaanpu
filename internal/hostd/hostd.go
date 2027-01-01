@@ -14,9 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -198,16 +200,22 @@ func (h *Host) prepareState() (err error) {
 // Public returns the forwarder for the clients.
 func (h *Host) Public() *forward.Server { return h.public }
 
+var errBlocked = errors.New("connections refused: the machine didn't confirm the revocation of a user (vms.strict_revocation)")
+
 // Dial connects to a plane of a guest.
 func (h *Host) Dial(ctx context.Context, id string, plane session.Plane) (net.Conn, error) {
 	h.mu.Lock()
 	g := h.guests[id]
 	var e registry.Endpoint
 	ok := g != nil && g.running()
+	blocked := ok && g.machine != nil && h.blocked(g.machine)
 	if ok {
 		e = g.Endpoint
 	}
 	h.mu.Unlock()
+	if blocked {
+		return nil, errBlocked
+	}
 	if !ok {
 		return nil, forward.ErrUnknown
 	}
@@ -281,6 +289,9 @@ func (h *Host) Check(ctx context.Context) {
 			}
 			if healthy := err == nil; healthy != g.healthy {
 				h.log.Info("guest state changed", "guest", g.ID, "healthy", healthy, "error", err)
+				if healthy && g.machine != nil {
+					g.machine.retry.next = time.Time{} // Reachable again.
+				}
 			}
 			g.healthy, g.err, g.checked = err == nil, "", time.Now()
 			if err != nil {
@@ -299,9 +310,12 @@ type GuestState struct {
 	// Source is the discovery that listed it.
 	Source string `json:"source,omitempty"`
 	// Drain is drain or drain-reboot.
-	Drain     string    `json:"drain,omitempty"`
-	Error     string    `json:"error,omitempty"`
-	CheckedAt time.Time `json:"checked_at"`
+	Drain string `json:"drain,omitempty"`
+	// RevocationPending are the members removed that the machine doesn't know yet.
+	RevocationPending []string  `json:"revocation_pending,omitempty"`
+	AccessBlocked     bool      `json:"access_blocked,omitempty"`
+	Error             string    `json:"error,omitempty"`
+	CheckedAt         time.Time `json:"checked_at"`
 }
 
 // State returns the guests and the errors of the last discovery.
@@ -313,6 +327,9 @@ func (h *Host) State() ([]GuestState, string) {
 		s := GuestState{Guest: g.Guest, Healthy: g.healthy, Created: g.machine != nil, Error: g.err, CheckedAt: g.checked}
 		if g.source != nil {
 			s.Source = g.source.Name
+		}
+		if g.machine != nil {
+			s.RevocationPending, s.AccessBlocked = slices.Sorted(maps.Keys(g.machine.pending)), h.blocked(g.machine)
 		}
 		if d := h.drains[g.ID]; d != nil {
 			s.Drain = d.state()

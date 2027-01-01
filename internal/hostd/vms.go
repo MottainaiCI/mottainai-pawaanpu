@@ -74,6 +74,9 @@ type VMs struct {
 	// MemberValidity is the duration of the certificate of a member, renewed by
 	// each new connection. Default 1h.
 	MemberValidity duration.Duration `yaml:"member_validity"`
+	// StrictRevocation refuses all the connections to a machine, also of its owner,
+	// until it receives the list with the certificates of the members removed.
+	StrictRevocation bool `yaml:"strict_revocation"`
 	// The persistent machines have their own limits. Also those stopped are
 	// counted: they use the disk.
 	MaxPersistent        int `yaml:"max_persistent"`          // Default 4.
@@ -210,7 +213,9 @@ type machine struct {
 	system     system
 	warned     *vm.Machine // The expiration of its certificates was reported.
 	access     access
-	updating   sync.Mutex // Held while a list or a certificate is sent: the machine wants them in order.
+	pending    map[string]time.Time // Members removed that the machine doesn't know, with the time.
+	retry      retry                // Of the pending ones.
+	updating   sync.Mutex           // Held while a list or a certificate is sent: the machine wants them in order.
 }
 
 func newMachine(flavor, owner string) *machine {
@@ -544,6 +549,7 @@ func (h *Host) bootVM(g *guest, create bool, user, reason string) error {
 	e := v.Endpoint
 	g.Endpoint = registry.Endpoint{Transport: e.Transport, Host: e.Host, CID: e.CID, Ports: registry.Ports(e.Ports)}
 	g.State, g.healthy, g.checked, g.err, m.vm = host.Running, true, time.Now(), "", v
+	h.revoked(g, maps.Clone(m.pending), "", anotherCA)
 	if d := h.drains[g.ID]; !create && d != nil && d.Reboot {
 		h.endDrain(g.ID) // This was its reboot.
 	}
@@ -621,6 +627,10 @@ func (h *Host) describe(user, id string, key crypto.PublicKey) (*host.Guest, boo
 	if expires := m.expires; !expires.IsZero() {
 		ans.ExpiresAt = &expires
 	}
+	ans.AccessBlocked = h.blocked(m)
+	if owned {
+		ans.RevocationPending = slices.Sorted(maps.Keys(m.pending))
+	}
 	if m.vm != nil && m.system.vm == m.vm && g.running() {
 		ans.System = m.system.declared
 	}
@@ -672,49 +682,88 @@ func (h *Host) owned(user, id string) (*guest, error) {
 	return g, nil
 }
 
-// shareVM adds or removes a member of a machine.
-func (h *Host) shareVM(user, id, member string, add bool) error {
+// shareVM adds a member to a machine.
+func (h *Host) shareVM(user, id, member string) error {
 	if err := h.vmsEnabled(); err != nil {
 		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	g, err := h.owned(user, id)
+	if err != nil {
+		return err
+	}
+	m := g.machine
+	previous := slices.Clone(m.members)
+	if m.member(member) {
+		return nil
+	}
+	if err := m.add(member); err != nil {
+		return err
+	}
+	if h.save(g) != nil {
+		m.members = previous
+		return errNotSaved(id)
+	}
+	h.emit(g, host.Event{Type: host.VMShared, Actor: user, Member: member})
+	return nil
+}
+
+// unshareVM removes a member from a machine and returns what the machine knows of it.
+// For a member already removed it tries again the revocation pending.
+func (h *Host) unshareVM(user, id, member string) (*host.Revocation, error) {
+	if err := h.vmsEnabled(); err != nil {
+		return nil, err
 	}
 	h.mu.Lock()
 	g, err := h.owned(user, id)
 	if err != nil {
 		h.mu.Unlock()
-		return err
+		return nil, err
 	}
 	m := g.machine
-	previous := slices.Clone(m.members)
-	if add {
-		defer h.mu.Unlock()
-		if m.member(member) {
-			return nil
+	_, pending := m.pending[member]
+	removed := m.member(member)
+	switch {
+	case removed:
+		members, old := m.members, maps.Clone(m.pending)
+		m.members = slices.DeleteFunc(slices.Clone(members), func(s string) bool { return s == member })
+		if m.vm != nil { // Otherwise at the next start its CA is another.
+			if m.pending == nil {
+				m.pending = map[string]time.Time{}
+			}
+			m.pending[member] = time.Now().UTC()
+			m.retry = retry{active: m.retry.active, next: time.Now().Add(updateTimeout + revocationRetry)} // After that of this request.
 		}
-		if err := m.add(member); err != nil {
-			return err
+		if h.save(g) != nil { // Otherwise the user would return at the next start.
+			m.members, m.pending = members, old
+			h.mu.Unlock()
+			return nil, errNotSaved(id)
 		}
-		if h.save(g) != nil {
-			m.members = previous
-			return errNotSaved(id)
+		if m.vm != nil {
+			m.access.revoke(m.vm, member)
 		}
-		h.emit(g, host.Event{Type: host.VMShared, Actor: user, Member: member})
-		return nil
-	}
-	if !m.member(member) {
+	case !pending:
 		h.mu.Unlock()
-		return &apiError{http.StatusNotFound, "NOT_FOUND", "the machine isn't shared with " + member}
+		return nil, &apiError{http.StatusNotFound, "NOT_FOUND", "the machine isn't shared with " + member}
 	}
-	m.members = slices.DeleteFunc(m.members, func(s string) bool { return s == member })
-	if h.save(g) != nil { // Otherwise the user would return at the next start.
-		m.members = previous
-		h.mu.Unlock()
-		return errNotSaved(id)
-	}
-	v := m.vm
 	h.mu.Unlock()
-	reason := h.revoke(id, m, v, member)
-	h.emit(g, host.Event{Type: host.VMUnshared, Actor: user, Member: member, Reason: reason})
-	return nil
+	ans := &host.Revocation{ID: id, User: member, State: host.Revoked}
+	direct := ""
+	if removed {
+		direct = member // Otherwise its end is another event.
+	}
+	reason := h.deliver(g, direct)
+	h.mu.Lock()
+	if _, pending = m.pending[member]; pending {
+		ans.State, ans.Reason = host.RevocationPending, reason
+	}
+	ans.Blocked = h.blocked(m)
+	h.mu.Unlock()
+	if removed {
+		h.emit(g, host.Event{Type: host.VMUnshared, Actor: user, Member: member, State: ans.State, Reason: ans.Reason})
+	}
+	return ans, nil
 }
 
 // maxExpires returns the end of the CA of a temporary machine.

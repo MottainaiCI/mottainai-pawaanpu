@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -100,6 +99,8 @@ type Manage struct {
 	// with the prefix delegated:.
 	DelegationCA string       `yaml:"delegation_ca"`
 	Access       []ManageRule `yaml:"access"`
+	// Limits of every user.
+	Limits ManageLimits `yaml:"limits"`
 
 	delegation []*x509.Certificate
 }
@@ -126,6 +127,9 @@ func (m *Manage) validate(hooks *Hooks) error {
 			return errors.New("the hooks need manage.address")
 		}
 		return nil
+	}
+	if err := m.Limits.validate(); err != nil {
+		return err
 	}
 	if len(m.Access) == 0 {
 		return errors.New("manage.access is mandatory: without rules nobody can use it")
@@ -321,7 +325,7 @@ func (h *Host) manageHandler() http.Handler {
 		}
 	}
 	body := func(r *http.Request, dst interface{}) error {
-		d := json.NewDecoder(io.LimitReader(r.Body, 64<<10))
+		d := json.NewDecoder(r.Body) // Already limited.
 		d.DisallowUnknownFields()
 		if err := d.Decode(dst); err != nil {
 			return &apiError{http.StatusBadRequest, "INVALID_ARGUMENT", "invalid request: " + err.Error()}
@@ -392,15 +396,24 @@ func (h *Host) manageHandler() http.Handler {
 		g, err := describe(r, name, id)
 		return id, http.StatusOK, g, err
 	}))
-	for method, action := range map[string]string{"PUT": "share", "DELETE": "unshare"} {
-		mux.HandleFunc(method+" /v1/guests/{id}/members/{user}", func(w http.ResponseWriter, r *http.Request) {
-			member := r.PathValue("user")
-			operation(action, func(r *http.Request, name string) (string, int, interface{}, error) {
-				id := r.PathValue("id")
-				return id, http.StatusOK, map[string]string{"id": id, "user": member}, h.shareVM(name, id, member, action == "share")
-			}, "member", member)(w, r)
-		})
-	}
+	mux.HandleFunc("PUT /v1/guests/{id}/members/{user}", func(w http.ResponseWriter, r *http.Request) {
+		member := r.PathValue("user")
+		operation("share", func(r *http.Request, name string) (string, int, interface{}, error) {
+			id := r.PathValue("id")
+			return id, http.StatusOK, map[string]string{"id": id, "user": member}, h.shareVM(name, id, member)
+		}, "member", member)(w, r)
+	})
+	mux.HandleFunc("DELETE /v1/guests/{id}/members/{user}", func(w http.ResponseWriter, r *http.Request) {
+		member := r.PathValue("user")
+		operation("unshare", func(r *http.Request, name string) (string, int, interface{}, error) {
+			id, status := r.PathValue("id"), http.StatusOK
+			ans, err := h.unshareVM(name, id, member)
+			if err == nil && ans.State == host.RevocationPending {
+				status = http.StatusAccepted // The user is removed, but the machine doesn't know it.
+			}
+			return id, status, ans, err
+		}, "member", member)(w, r)
+	})
 	mux.HandleFunc("DELETE /v1/guests/{id}", operation(Destroy, func(r *http.Request, name string) (string, int, interface{}, error) {
 		id := r.PathValue("id")
 		return id, http.StatusOK, map[string]string{"id": id}, h.destroyVM(name, id)
@@ -450,9 +463,28 @@ func (h *Host) manageHandler() http.Handler {
 		err := h.control(r.Context(), name, id, action, host.DrainOptions{})
 		return id, http.StatusOK, map[string]interface{}{"id": id, "action": action, "duration_ms": time.Since(start).Milliseconds()}, err
 	}))
+	limits := newLimiter(h.cfg.Manage.Limits)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h.user(r) == "" {
+		name := h.user(r)
+		if name == "" {
+			discard(w, r)
 			fail(w, &apiError{http.StatusUnauthorized, "UNAUTHENTICATED", "certificate without a name, or expired"})
+			return
+		}
+		release, report, err := limits.acquire(name, waits(r))
+		if err != nil {
+			// Without an event: a user could replace all the others.
+			if report {
+				h.log.Warn("requests refused", "audit", true, "user", name, "address", r.RemoteAddr, "reason", err.Error())
+			}
+			discard(w, r)
+			w.Header().Set("Retry-After", "1")
+			fail(w, err)
+			return
+		}
+		defer release()
+		if err := limits.receive(w, r); err != nil {
+			fail(w, err)
 			return
 		}
 		mux.ServeHTTP(w, r)

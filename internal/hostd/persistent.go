@@ -43,7 +43,9 @@ type machineState struct {
 	Created time.Time         `yaml:"created"`
 	Expires *time.Time        `yaml:"expires,omitempty"` // Only if temporary.
 	Stopped bool              `yaml:"stopped"`           // It isn't started with the daemon.
-	QEMU    vm.QEMU           `yaml:"qemu"`
+	// Revocations are the members removed that the machine doesn't know yet.
+	Revocations map[string]time.Time `yaml:"revocations,omitempty"`
+	QEMU        vm.QEMU              `yaml:"qemu"`
 }
 
 // writeFile replaces a file also if the host is interrupted.
@@ -102,7 +104,7 @@ func (h *Host) save(g *guest) error {
 		expires = &m.expires
 	}
 	err := writeFile(filepath.Join(h.vmsDir(m), g.ID, machineFile), &machineState{ID: g.ID, Flavor: m.flavor, Owner: m.owner,
-		Members: m.members, Labels: g.Labels, Created: m.created, Expires: expires, Stopped: m.stopped, QEMU: m.qemu})
+		Members: m.members, Labels: g.Labels, Created: m.created, Expires: expires, Stopped: m.stopped, Revocations: m.pending, QEMU: m.qemu})
 	if err != nil {
 		h.log.Error("error on store the state of the machine", "guest", g.ID, "error", err)
 	}
@@ -175,6 +177,7 @@ func (h *Host) loadVMs() {
 		}
 		m := newMachine(s.Flavor, s.Owner)
 		m.persistent, m.stored, m.stopped, m.members, m.created, m.qemu = true, true, s.Stopped, s.Members, s.Created, s.QEMU
+		m.pending = s.Revocations // Completed by retryRevocations: the CA is another.
 		g := &guest{Guest: Guest{ID: id, Labels: s.Labels, State: host.Stopped}, machine: m}
 		h.mu.Lock()
 		h.guests[id] = g

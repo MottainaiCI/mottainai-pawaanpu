@@ -10,15 +10,20 @@ import (
 	"crypto"
 	"crypto/x509"
 	"encoding/pem"
+	"log/slog"
+	"maps"
 	"math/big"
+	"slices"
+	"strings"
 	"time"
 
 	pawaanpu "github.com/MottainaiCI/mottainai-pawaanpu/pkg/client"
+	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/integration/host"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/vm"
 )
 
 // updateTimeout is how much a machine can delay the answer to a user.
-const updateTimeout = 5 * time.Second
+var updateTimeout = 5 * time.Second
 
 type certificate struct {
 	serial  *big.Int
@@ -26,6 +31,7 @@ type certificate struct {
 	issued  time.Time
 	key     crypto.PublicKey
 	pem     []byte
+	sent    bool // To the machine, in a list.
 }
 
 // access contains the certificates released to the members of a machine, to
@@ -74,21 +80,42 @@ func (a *access) permit(v *vm.Machine, user string, key crypto.PublicKey, validi
 	if err != nil {
 		return nil, err
 	}
-	a.issued[user] = append(l, certificate{c.SerialNumber, c.NotAfter, time.Now(), key, cert})
+	a.issued[user] = append(l, certificate{serial: c.SerialNumber, expires: c.NotAfter, issued: time.Now(), key: key, pem: cert})
 	return cert, nil
 }
 
-// revoke returns the next list, that contains also the previous certificates.
-func (a *access) revoke(v *vm.Machine, user string) (int64, []*big.Int) {
+// revoke moves the certificates of a user between those of the next list.
+func (a *access) revoke(v *vm.Machine, user string) {
 	a.reset(v)
 	a.revoked = append(valid(a.revoked), valid(a.issued[user])...)
 	delete(a.issued, user)
+}
+
+// list returns the next list, that contains also the previous certificates. Every
+// attempt has its number: the machine could have received the previous one.
+func (a *access) list(v *vm.Machine) (int64, []*big.Int) {
+	a.reset(v)
+	a.revoked = valid(a.revoked)
 	a.number++
 	l := []*big.Int{}
 	for _, c := range a.revoked {
 		l = append(l, c.serial)
 	}
 	return a.number, l
+}
+
+// delivered marks the certificates of a list received by the machine.
+func (a *access) delivered(serials []*big.Int) {
+	for i, c := range a.revoked {
+		if slices.Contains(serials, c.serial) { // The same pointers.
+			a.revoked[i].sent = true
+		}
+	}
+}
+
+// exposed returns true if a certificate revoked can still be used.
+func (a *access) exposed(v *vm.Machine) bool {
+	return a.vm == v && slices.ContainsFunc(a.revoked, func(c certificate) bool { return !c.sent && time.Now().Before(c.expires) })
 }
 
 // update connects to the daemon of a machine, for a change signed by its CA.
@@ -107,37 +134,152 @@ func (h *Host) update(v *vm.Machine, f func(context.Context, *pawaanpu.Client) e
 	return f(ctx, r)
 }
 
-// revoke removes a user from a running machine, with the connections and the
-// commands. If the machine can't do it, all its connections are closed and the
-// last certificate remains valid until its end: it returns this as a warning.
-func (h *Host) revoke(id string, m *machine, v *vm.Machine, member string) string {
-	if v == nil { // At the next start its CA is another.
-		return ""
-	}
+var (
+	// The attempts to deliver a list are delayed up to the second one.
+	revocationRetry    = 5 * time.Second
+	revocationMaxRetry = 30 * time.Second
+)
+
+// anotherCA is the reason of the end of a revocation: at every start a machine accepts
+// only the certificates of a new CA.
+const anotherCA = "the machine was stopped or restarted: its previous CA isn't valid anymore"
+
+// retry is the next attempt to deliver the list of a machine.
+type retry struct {
+	attempts int
+	next     time.Time
+	active   bool
+}
+
+// blocked returns true if nobody can connect to a machine, because a certificate
+// revoked would be accepted. It must be called with the mutex.
+func (h *Host) blocked(m *machine) bool {
+	return h.cfg.VMs.StrictRevocation && m.vm != nil && len(m.pending) > 0 && m.access.exposed(m.vm)
+}
+
+// deliver sends to a machine the certificates of the members removed: they can't
+// enter, and their connections and commands end. If the machine can't receive it the
+// connections are closed, the members remain pending and it returns the reason: see
+// retryRevocations. The end of the others pending, without member, is an event.
+func (h *Host) deliver(g *guest, member string) string {
+	m, id := g.machine, g.ID
 	m.updating.Lock()
 	defer m.updating.Unlock()
 	h.mu.Lock()
-	number, serials := m.access.revoke(v, member)
-	h.mu.Unlock()
-	user := identity(member)
-	err := func() error {
-		crl, err := v.Revoke(number, serials, user)
-		if err != nil {
-			return err
+	if len(m.pending) == 0 { // By another attempt.
+		h.mu.Unlock()
+		return ""
+	}
+	v, sent := m.vm, maps.Clone(m.pending)
+	if v == nil {
+		defer h.mu.Unlock()
+		h.revoked(g, sent, member, anotherCA)
+		return ""
+	}
+	users := []string{}
+	for u := range sent {
+		// Who returned in the meantime has other certificates.
+		if !slices.ContainsFunc(append([]string{m.owner}, m.members...), func(s string) bool { return identity(s) == identity(u) }) {
+			users = append(users, identity(u))
 		}
-		return h.update(v, func(ctx context.Context, r *pawaanpu.Client) error {
+	}
+	slices.Sort(users)
+	number, serials := m.access.list(v)
+	h.mu.Unlock()
+	crl, err := v.Revoke(number, serials, users...)
+	if err == nil {
+		err = h.update(v, func(ctx context.Context, r *pawaanpu.Client) error {
 			ans, err := r.Runtime.UpdateRevocationList(ctx, crl)
 			if err == nil {
-				h.log.Info("access revoked", "guest", id, "user", user, "certificates", len(serials), "sessions", ans.Sessions, "executions", ans.Executions)
+				h.log.Info("access revoked", "guest", id, "user", strings.Join(users, ","), "certificates", len(serials), "sessions", ans.Sessions, "executions", ans.Executions)
 			}
 			return err
 		})
-	}()
-	if err == nil {
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case err == nil:
+		if m.vm == v {
+			m.access.delivered(serials)
+		}
+		h.revoked(g, sent, member, "")
+		return ""
+	case m.vm != v:
+		h.revoked(g, sent, member, anotherCA)
+		return ""
+	case pawaanpu.IsUnimplemented(err) && !m.access.exposed(v):
+		// Its daemon will never receive it.
+		h.revoked(g, sent, member, "the certificates are expired")
 		return ""
 	}
-	h.log.Warn("the machine didn't revoke the certificates of the user: its connections are closed, but a certificate saved remains valid until its end",
-		"guest", id, "user", user, "maximum", h.cfg.VMs.MemberValidity.String(), "error", err)
-	h.public.Disconnect(id)
-	return "certificates not revoked by the machine: one saved is valid for at most " + h.cfg.VMs.MemberValidity.String()
+	m.retry.attempts++
+	m.retry.next = time.Now().Add(min(revocationRetry<<min(m.retry.attempts-1, 10), revocationMaxRetry))
+	reason := "certificates not revoked by the machine: "
+	switch {
+	case h.blocked(m):
+		reason += "all the connections are refused until it confirms"
+	case !m.access.exposed(v):
+		reason += "they are expired or never issued, but its commands could be still running"
+	default:
+		reason += "one saved is valid for at most " + h.cfg.VMs.MemberValidity.String()
+	}
+	level := slog.LevelDebug
+	if member != "" || m.retry.attempts == 1 {
+		level = slog.LevelWarn
+		// The next attempts don't disturb who remains.
+		h.public.Disconnect(id)
+	}
+	h.log.Log(context.Background(), level, "the machine didn't revoke the certificates of the users removed: its connections are closed and it will be tried again",
+		"guest", id, "users", slices.Sorted(maps.Keys(sent)), "attempts", m.retry.attempts, "blocked", h.blocked(m),
+		"maximum", h.cfg.VMs.MemberValidity.String(), "error", err)
+	return reason
+}
+
+// revoked ends some revocations. Those of the member are reported by the caller. It
+// must be called with the mutex.
+func (h *Host) revoked(g *guest, users map[string]time.Time, member, reason string) {
+	m := g.machine
+	if len(users) == 0 {
+		return
+	}
+	for _, u := range slices.Sorted(maps.Keys(users)) {
+		if !m.pending[u].Equal(users[u]) { // Removed again in the meantime.
+			continue
+		}
+		delete(m.pending, u)
+		if u != member {
+			h.emit(g, host.Event{Type: host.VMRevoked, Member: u, Reason: reason})
+			h.log.Info("revocation completed", "guest", g.ID, "user", u, "reason", reason, "delay", time.Since(users[u]).Round(time.Second).String())
+		}
+	}
+	if len(m.pending) == 0 {
+		m.retry.attempts, m.retry.next = 0, time.Time{}
+	}
+	if h.guests[g.ID] == g {
+		_ = h.save(g) // At worst it's completed again at the next start.
+	}
+}
+
+// retryRevocations sends again the lists not received, i.e. because the machine was
+// suspended or its daemon was restarting.
+func (h *Host) retryRevocations() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, g := range h.guests {
+		m := g.machine
+		if m == nil || len(m.pending) == 0 || m.retry.active || m.vm != nil && time.Now().Before(m.retry.next) {
+			continue
+		}
+		m.retry.active = true
+		h.vms.wg.Add(1)
+		go func() {
+			defer h.vms.wg.Done()
+			h.deliver(g, "")
+			h.mu.Lock()
+			m.retry.active = false
+			h.mu.Unlock()
+		}()
+	}
 }

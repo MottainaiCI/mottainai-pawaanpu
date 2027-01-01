@@ -250,6 +250,7 @@ func (h *Host) tick(ctx context.Context) {
 			h.expireVMs()
 			h.warnExpirations()
 			h.checkDrains()
+			h.retryRevocations()
 		}
 	}
 }

@@ -325,7 +325,7 @@ func (s *Images) prepare(ctx context.Context, q *QEMU, base, tmp string) error {
 		accel, cpu = "kvm", "host"
 	}
 	esc := func(p string) string { return strings.ReplaceAll(p, ",", ",,") }
-	console, result := filepath.Join(dir, "console.log"), filepath.Join(dir, "result")
+	result := filepath.Join(dir, "result")
 	if err := os.WriteFile(result, make([]byte, resultSize), 0600); err != nil {
 		return err
 	}
@@ -336,16 +336,23 @@ func (s *Images) prepare(ctx context.Context, q *QEMU, base, tmp string) error {
 		"-blockdev", "driver=vvfat,node-name=seed0,read-only=on,label=CIDATA,dir=" + esc(seed), "-device", "virtio-blk-pci,drive=seed0",
 		"-drive", "if=none,id=result0,format=raw,file=" + esc(result), "-device", "virtio-blk-pci,drive=result0,serial=pawaanpu-result",
 		"-netdev", "user,id=net0", "-device", archs[q.Arch].net + ",netdev=net0",
-		"-device", "virtio-rng-pci", "-serial", "file:" + esc(console)}
+		"-device", "virtio-rng-pci", "-chardev", "socket,id=console0,fd=" + consoleFD, "-serial", "chardev:console0"}
 	if q.Firmware != "" {
 		args = append(args, "-bios", q.Firmware)
 	}
 	s.log("setup of the image started: %d hooks", len(q.Setup.Hooks))
 	start := time.Now()
+	console, output, err := newConsole(filepath.Join(dir, consoleFile), q.ConsoleSize)
+	if err != nil {
+		return err
+	}
+	defer console.close()
 	out := &tailBuffer{}
 	cmd := exec.Command(q.Qemu, args...)
 	cmd.Stdout, cmd.Stderr = out, out
+	cmd.ExtraFiles = []*os.File{nil, output}
 	exited, wait, err := spawn(cmd)
+	output.Close()
 	if err != nil {
 		return err
 	}
@@ -355,7 +362,9 @@ func (s *Images) prepare(ctx context.Context, q *QEMU, base, tmp string) error {
 		_ = cmd.Process.Kill()
 		<-exited
 	}
-	boot, _ := os.ReadFile(console)
+	console.close()
+	boot := []byte(console.String())
+	// The machine can write it, but not extend it.
 	log, _ := os.ReadFile(result)
 	log = bytes.TrimRight(log, "\x00")
 	// The output of the last execution remains for the administrator.

@@ -398,13 +398,14 @@ func TestIsolationSelection(t *testing.T) {
 		}
 		c.Transports.TCP.Access.IsolationAllowed = []string{"build"}
 		c.Transports.TCP.Access.Identities = append(c.Transports.TCP.Access.Identities,
-			config.IdentityPolicy{Name: "bob", IsolationAllowed: []string{"private"}})
+			config.IdentityPolicy{Name: "bob", IsolationAllowed: &[]string{"private"}}, config.IdentityPolicy{Name: "carol", IsolationAllowed: &[]string{}})
 	}))
 	ctx := Context(t)
 	for _, x := range []struct {
 		user, profile, want string
 	}{{"alice", "", "test"}, {"alice", "test", "test"}, {"alice", "build", "build"}, {"alice", "private", ""}, {"alice", "none", ""},
-		{"bob", "private", "private"}, {"bob", "build", ""}} {
+		{"bob", "private", "private"}, {"bob", "build", ""},
+		{"carol", "", "test"}, {"carol", "build", ""}, {"carol", "private", ""}} {
 		c := r.Client(x.user)
 		w, err := c.Workspaces.Create(ctx, pawaanpu.WorkspaceOptions{Isolation: x.profile})
 		if x.want == "" {

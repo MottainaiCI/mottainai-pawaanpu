@@ -68,6 +68,32 @@ func orDash(s string) string {
 	return s
 }
 
+// unshare removes a user and waits for the machine: without its confirmation a
+// certificate saved could still be used.
+func unshare(c *host.Client, ctx context.Context, id, user string) error {
+	r, err := c.RemoveMember(ctx, id, user)
+	if err != nil || r.State != host.RevocationPending {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "Warn: %s is removed from %s, but the revocation is pending: %s\n", user, id, r.Reason)
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the machine %s didn't confirm the revocation of %s: the host continues to try", id, user)
+		case <-time.After(2 * time.Second):
+		}
+		g, err := c.Get(ctx, id, 0)
+		switch {
+		case host.IsNotFound(err): // Removed, with its certificates.
+			return nil
+		case err != nil && ctx.Err() == nil:
+			return err
+		case err == nil && !slices.Contains(g.RevocationPending, user):
+			return nil
+		}
+	}
+}
+
 // guestCommand controls the guests of a host through the management of
 // pawaanpu-hostd: it isn't an operation of a runtime, that could be stopped.
 func (o *options) guestCommand() *cobra.Command {
@@ -230,7 +256,7 @@ func (o *options) guestCommand() *cobra.Command {
 	}
 	cmd.AddCommand(&cobra.Command{Use: "share <guest> <user>...", Short: "Permit to other users to enter in a machine", Args: cobra.MinimumNArgs(2),
 		RunE: each((*host.Client).Share)}, &cobra.Command{Use: "unshare <guest> <user>...",
-		Short: "Remove users from a machine, with their connections and their commands", Args: cobra.MinimumNArgs(2), RunE: each((*host.Client).Unshare)})
+		Short: "Remove users from a machine, with their connections and their commands, and wait until it confirms", Args: cobra.MinimumNArgs(2), RunE: each(unshare)})
 	cmd.AddCommand(create, renew, &cobra.Command{Use: "destroy <guest>", Short: "Remove a machine created from a flavor, with all its files", Args: cobra.ExactArgs(1),
 		RunE: run(func(ctx context.Context, c *host.Client, args []string) error { return c.Destroy(ctx, args[0]) })})
 	for _, action := range []string{"start", "stop", "reboot", "pause", "resume"} {
