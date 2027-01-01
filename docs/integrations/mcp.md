@@ -48,6 +48,11 @@ The runtime is always explicit (`runtime_id`).
 * The archives don't pass through the conversation. A local client can use only the
   directories in `local.roots`; a remote one receives the request to send to the
   gateway with its own credentials.
+  The links that go outside of these directories are refused, also if another process
+  creates them during a transfer. The links with an absolute path are always refused.
+* With `pawaanpu-mcp http` a request in progress, i.e. `exec_wait`, ends when the
+  credentials of the user expire (`UNAUTHENTICATED`). The executions already started
+  continue: their limit is the `timeout_seconds` of `exec_start` or the policy of the runtime.
 * The secrets are only references: they are created by other clients with the same
   identity. **A client that can execute commands with a secret can also print it**:
   use credentials with few permissions and a short duration.
