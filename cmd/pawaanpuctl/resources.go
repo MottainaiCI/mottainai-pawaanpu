@@ -279,23 +279,41 @@ func readSecret(file string) ([]byte, error) {
 func (o *options) secretCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "secret", Short: "Manage the secrets"}
 	var ttl time.Duration
+	var workspace string
+	var replace bool
 	inject := &cobra.Command{
 		Use: "inject <name> <file|->", Short: "Store a secret and show its id", Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts := []pawaanpu.SecretOption{}
+			if workspace != "" {
+				opts = append(opts, pawaanpu.ForWorkspace(workspace))
+			}
+			if replace {
+				if workspace == "" {
+					return errors.New("--replace requires --workspace")
+				}
+				opts = append(opts, pawaanpu.Replacing())
+			}
 			value, err := readSecret(args[1])
 			if err != nil {
 				return err
 			}
 			return o.run(func(ctx context.Context, c *pawaanpu.Client, args []string) error {
-				s, err := c.Secrets.Inject(ctx, args[0], value, ttl)
-				if err == nil {
-					fmt.Println(s.ID)
+				s, err := c.Secrets.Inject(ctx, args[0], value, ttl, opts...)
+				if err != nil {
+					return err
 				}
-				return err
+				fmt.Println(s.ID)
+				if l := s.OutdatedExecutionIds; len(l) > 0 {
+					fmt.Fprintln(os.Stderr, "the previous value is still in the environment of:", strings.Join(l, " "))
+				}
+				return nil
 			})(cmd, args)
 		},
 	}
 	inject.Flags().DurationVar(&ttl, "ttl", 0, "duration (default of the runtime)")
+	inject.Flags().StringVarP(&workspace, "workspace", "w", "", "the secret can be used only in this workspace and is removed with it")
+	inject.Flags().BoolVar(&replace, "replace", false, "with --workspace, update the active secret with the same name and keep its id")
 	list := &cobra.Command{
 		Use: "list", Aliases: []string{"ls"}, Short: "List the references, without the values", Args: cobra.NoArgs,
 		RunE: o.run(func(ctx context.Context, c *pawaanpu.Client, _ []string) error {
@@ -307,8 +325,8 @@ func (o *options) secretCommand() *cobra.Command {
 			for _, s := range l {
 				items = append(items, s.Secret)
 			}
-			return printList(o, items, "ID NAME STATE EXPIRES", func(s *controlpb.Secret) []interface{} {
-				return []interface{}{s.Id, safe(s.Name), enum(s.State, "SECRET_STATE_"), when(s.ExpiresAt)}
+			return printList(o, items, "ID NAME STATE WORKSPACE EXPIRES", func(s *controlpb.Secret) []interface{} {
+				return []interface{}{s.Id, safe(s.Name), enum(s.State, "SECRET_STATE_"), s.WorkspaceId, when(s.ExpiresAt)}
 			})
 		}),
 	}

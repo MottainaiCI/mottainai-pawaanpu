@@ -40,6 +40,8 @@ type Config struct {
 	Transfers   TransfersConfig        `mapstructure:"transfers" yaml:"transfers"`
 	Logging     LoggingConfig          `mapstructure:"logging" yaml:"logging"`
 	Execution   ExecutionConfig        `mapstructure:"execution" yaml:"execution"`
+	Workspaces  WorkspacesConfig       `mapstructure:"workspaces" yaml:"workspaces"`
+	Limits      LimitsConfig           `mapstructure:"limits" yaml:"limits"`
 	Secrets     SecretsConfig          `mapstructure:"secrets" yaml:"secrets"`
 	Metrics     MetricsConfig          `mapstructure:"metrics" yaml:"metrics"`
 	Tracing     TracingConfig          `mapstructure:"tracing" yaml:"tracing"`
@@ -89,6 +91,8 @@ type TracingConfig struct {
 type PolicyConfig struct {
 	Allow []string `mapstructure:"allow" yaml:"allow"`
 	Deny  []string `mapstructure:"deny" yaml:"deny"`
+	// Limits, optional, of every client of the policy.
+	Limits *PolicyLimits `mapstructure:"limits" yaml:"limits,omitempty"`
 }
 
 // Permissions returns the permissions of a policy, all with an empty name.
@@ -304,8 +308,10 @@ type ExecutionConfig struct {
 }
 
 type SecretsConfig struct {
-	Backend       string        `mapstructure:"backend" yaml:"backend"`
-	DefaultTTL    time.Duration `mapstructure:"default_ttl" yaml:"default_ttl"`
+	Backend    string        `mapstructure:"backend" yaml:"backend"`
+	DefaultTTL time.Duration `mapstructure:"default_ttl" yaml:"default_ttl"`
+	// MaxTTL refuses the secrets with a longer duration, 0: unlimited.
+	MaxTTL        time.Duration `mapstructure:"max_ttl" yaml:"max_ttl"`
 	MaxSize       ByteSize      `mapstructure:"max_size" yaml:"max_size"`
 	MaxSecrets    int           `mapstructure:"max_secrets" yaml:"max_secrets"`
 	CleanupOnExit bool          `mapstructure:"cleanup_on_exit" yaml:"cleanup_on_exit"`
@@ -369,6 +375,15 @@ func setDefaults(v *viper.Viper) {
 		"tls_profiles.default-mtls.key":           "/etc/mottainai-pawaanpu/tls/server.key",
 		"tls_profiles.default-mtls.client_ca":     "/etc/mottainai-pawaanpu/tls/ca.crt",
 		"tls_profiles.default-mtls.delegation_ca": "",
+
+		"limits.per_identity.max_sessions":        0,
+		"limits.per_identity.max_executions":      0,
+		"limits.per_identity.max_transfers":       0,
+		"limits.per_identity.max_workspaces":      0,
+		"limits.per_identity.max_secrets":         0,
+		"limits.per_connection.handshake_timeout": "20s",
+		"limits.per_connection.idle_timeout":      "0s",
+		"workspaces.max_workspaces":               0,
 
 		"sessions.default_ttl":       "1h",
 		"sessions.authorization_ttl": "5m",
@@ -434,6 +449,7 @@ func setDefaults(v *viper.Viper) {
 
 		"secrets.backend":         "tmpfs",
 		"secrets.default_ttl":     "30m",
+		"secrets.max_ttl":         "0s",
 		"secrets.max_size":        "1MiB",
 		"secrets.max_secrets":     256,
 		"secrets.cleanup_on_exit": true,
@@ -538,6 +554,7 @@ func (c *Config) Validate() error {
 			bad("policies.%s: %w", name, err)
 		}
 	}
+	c.validateLimits(bad)
 	c.validateIsolation(bad)
 	c.validateListeners(func(err error) { errs = append(errs, err) })
 

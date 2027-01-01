@@ -385,6 +385,8 @@ func (f *FilesystemClient) Search(ctx context.Context, ws, path, pattern string)
 type Secret struct {
 	ID string
 	*controlpb.Secret
+	// Replaced is true if Inject updated an existing secret.
+	Replaced bool
 }
 
 type SecretsClient struct {
@@ -392,13 +394,30 @@ type SecretsClient struct {
 	rpc controlpb.SecretServiceClient
 }
 
+// SecretOption is an option of Inject.
+type SecretOption func(*controlpb.InjectSecretRequest)
+
+// ForWorkspace binds a secret to a workspace: it can be used only there and it's
+// removed with it. The name of an active secret is unique in the workspace.
+func ForWorkspace(id string) SecretOption {
+	return func(r *controlpb.InjectSecretRequest) { r.WorkspaceId = id }
+}
+
+// Replacing updates, with ForWorkspace, the active secret with the same name: it
+// maintains the id. Without one it creates a new secret.
+func Replacing() SecretOption { return func(r *controlpb.InjectSecretRequest) { r.Replace = true } }
+
 // Inject stores a secret. With ttl 0 it uses the default of the runtime.
-func (s *SecretsClient) Inject(ctx context.Context, name string, value []byte, ttl time.Duration) (*Secret, error) {
-	resp, err := call(s.c, ctx, s.rpc.InjectSecret, &controlpb.InjectSecretRequest{Name: name, Value: value, Ttl: optionalDuration(ttl)})
+func (s *SecretsClient) Inject(ctx context.Context, name string, value []byte, ttl time.Duration, opts ...SecretOption) (*Secret, error) {
+	req := &controlpb.InjectSecretRequest{Name: name, Value: value, Ttl: optionalDuration(ttl)}
+	for _, o := range opts {
+		o(req)
+	}
+	resp, err := call(s.c, ctx, s.rpc.InjectSecret, req)
 	if err != nil {
 		return nil, err
 	}
-	return &Secret{ID: resp.Secret.Id, Secret: resp.Secret}, nil
+	return &Secret{ID: resp.Secret.Id, Secret: resp.Secret, Replaced: resp.Replaced}, nil
 }
 
 // Attach writes a secret for a running execution and returns the path.

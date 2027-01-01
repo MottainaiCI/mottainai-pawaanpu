@@ -228,11 +228,21 @@ func (m *Manager) add(id *security.Identity, sessionID string, ws *workspace.Wor
 	token, t.token = security.NewToken("pwx." + t.info.Id)
 
 	m.mu.Lock()
-	active := 0
+	active, own := 0, 0
 	for _, o := range m.transfers {
-		if !ended(o.Proto().State) {
-			active++
+		i := o.Proto()
+		if ended(i.State) {
+			continue
 		}
+		active++
+		// The authorizations not used in time are ended later.
+		if i.Owner == id.Name && (i.State != prepared || now.Before(o.expires)) {
+			own++
+		}
+	}
+	if max := id.Limits.MaxTransfers; max > 0 && own >= max {
+		m.mu.Unlock()
+		return nil, errs.Identity("max_transfers", max)
 	}
 	if active >= maxPending {
 		m.mu.Unlock()

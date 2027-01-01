@@ -215,12 +215,22 @@ var routes = []route{
 			}
 			return err
 		}
-		s, err := r.client.Secrets.Inject(r.Context(), req.Name, req.Value, req.Ttl.AsDuration())
+		opts := []pawaanpu.SecretOption{}
+		if req.WorkspaceId != "" {
+			opts = append(opts, pawaanpu.ForWorkspace(req.WorkspaceId))
+		}
+		if req.Replace {
+			opts = append(opts, pawaanpu.Replacing())
+		}
+		s, err := r.client.Secrets.Inject(r.Context(), req.Name, req.Value, req.Ttl.AsDuration(), opts...)
 		clear(req.Value)
 		if err != nil {
 			return err
 		}
 		r.name = s.ID
+		if s.Replaced {
+			return r.json(http.StatusOK, s.Secret)
+		}
 		return r.json(http.StatusCreated, s.Secret)
 	}},
 	{"GET " + runtimePath + "/secrets", controlPlane, permission.SecretsRead, func(r *request) error {

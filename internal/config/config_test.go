@@ -81,6 +81,13 @@ func TestInvalid(t *testing.T) {
 		"root directory":     "agent: {state_dir: /}",
 		"policy":             "execution: {on_session_end: ignore}",
 		"cgroup":             "execution: {cgroup_parent: /tmp/x}",
+		"negative limit":     "limits: {per_identity: {max_secrets: -1}}",
+		"limit of a policy":  "policies: {ci: {allow: [workspace.*], limits: {max_sessions: -1}}}",
+		"unknown limit":      "policies: {ci: {allow: [workspace.*], limits: {max_sesions: 1}}}",
+		"handshake":          "limits: {per_connection: {handshake_timeout: 0s}}",
+		"idle":               "limits: {per_connection: {idle_timeout: 1ms}}",
+		"max ttl":            "secrets: {default_ttl: 1h, max_ttl: 30m}",
+		"workspaces":         "workspaces: {max_workspaces: -1}",
 	} {
 		if _, err := load(t, content); err == nil {
 			t.Errorf("%s accepted", name)
@@ -144,6 +151,24 @@ func TestInvalidListeners(t *testing.T) {
 	} {
 		if _, err := load(t, partnerProfile+"listeners: ["+v.listeners+"]"); err == nil || !strings.Contains(err.Error(), v.message) {
 			t.Errorf("%s: unexpected result %v", name, err)
+		}
+	}
+}
+
+func TestIdentityLimits(t *testing.T) {
+	c, err := load(t, `
+limits: {per_identity: {max_sessions: 4, max_workspaces: 10, max_executions: 2}}
+policies:
+  ci: {allow: [workspace.*], limits: {max_workspaces: 50, max_executions: 0}}
+  plain: {allow: [workspace.*]}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := IdentityLimits{MaxSessions: 4, MaxWorkspaces: 10, MaxExecutions: 2}
+	for policy, want := range map[string]IdentityLimits{"": def, "plain": def, "ci": {MaxSessions: 4, MaxWorkspaces: 50}} {
+		if got := c.IdentityLimits(policy); got != want {
+			t.Errorf("policy %q: %+v instead of %+v", policy, got, want)
 		}
 	}
 }

@@ -483,10 +483,11 @@ paths:
     post:
       operationId: postRuntimesByruntimeSecrets
       tags: [secrets]
-      summary: "Store a secret. The value is never returned"
+      summary: "Store a secret, or replace that of a workspace. The value is never returned"
       description: "Permission: secrets.inject"
       requestBody: {required: true, content: {application/json: {schema: {$ref: "#/components/schemas/NewSecret"}}}}
       responses:
+        "200": {description: Value replaced, content: {application/json: {schema: {$ref: "#/components/schemas/Secret"}}}}
         "201": {description: OK, content: {application/json: {schema: {$ref: "#/components/schemas/Secret"}}}}
         default: {$ref: "#/components/responses/Error"}
     get:
@@ -767,6 +768,8 @@ components:
         name: {type: string}
         value: {type: string, format: byte, writeOnly: true}
         ttl: {type: string, description: "Seconds, i.e. 60s"}
+        workspace_id: {type: string, description: "The only workspace where it can be used: it's removed with it"}
+        replace: {type: boolean, description: "With workspace_id, update the active secret with the same name"}
     Secret:
       type: object
       properties:
@@ -776,6 +779,8 @@ components:
         created_at: {type: string, format: date-time}
         expires_at: {type: string, format: date-time}
         execution_ids: {type: array, items: {type: string}}
+        workspace_id: {type: string}
+        outdated_execution_ids: {type: array, items: {type: string}, description: Executions with a previous value in the environment}
     NewAttachment:
       type: object
       required: [file]

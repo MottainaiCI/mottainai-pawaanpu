@@ -20,6 +20,7 @@ import (
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/errs"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/filesystem"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/resources"
+	"github.com/MottainaiCI/mottainai-pawaanpu/internal/secrets"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/security"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/server/auth"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/session"
@@ -463,11 +464,25 @@ type secretService struct {
 
 func (s *secretService) InjectSecret(ctx context.Context, req *controlpb.InjectSecretRequest) (*controlpb.InjectSecretResponse, error) {
 	defer clear(req.Value)
-	v, err := s.core.Secrets.Inject(auth.From(ctx).Identity, req.Name, req.Value, req.Ttl.AsDuration())
+	id := auth.From(ctx).Identity
+	if req.WorkspaceId != "" {
+		if _, err := s.core.Workspaces.Get(id, req.WorkspaceId); err != nil {
+			return nil, err
+		}
+	}
+	v, replaced, err := s.core.Secrets.Inject(id, secrets.Options{Name: req.Name, Value: req.Value, TTL: req.Ttl.AsDuration(),
+		WorkspaceID: req.WorkspaceId, Replace: req.Replace})
 	if err != nil {
 		return nil, err
 	}
-	return &controlpb.InjectSecretResponse{Secret: v}, nil
+	if req.WorkspaceId != "" {
+		// Removed in the meantime, maybe before the secret was registered.
+		if _, err := s.core.Workspaces.Get(id, req.WorkspaceId); err != nil {
+			s.core.Secrets.WorkspaceRemoved(req.WorkspaceId)
+			return nil, err
+		}
+	}
+	return &controlpb.InjectSecretResponse{Secret: v, Replaced: replaced}, nil
 }
 
 func (s *secretService) AttachSecret(ctx context.Context, req *controlpb.AttachSecretRequest) (*controlpb.AttachSecretResponse, error) {
