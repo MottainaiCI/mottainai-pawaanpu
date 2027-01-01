@@ -134,8 +134,8 @@ machines can't be created, renewed or removed (501): hostd has only the guests a
   users can't enter in the machine.
 * The owner is a name: more certificates with the same name are the same user. The members
   have their identity and a certificate valid `vms.member_validity` (default 1h). When a member is removed hostd signs a
-  CRL with the CA of the machine and sends it with `RuntimeService.UpdateRevocationList`: the
-  daemon refuses those certificates and ends the sessions and the executions of the user. With
+  CRL with the CA of the machine, that contains also the name of the user, and sends it with
+  `RuntimeService.UpdateRevocationList`: the daemon refuses those certificates and ends the sessions and the executions of the user. With
   a daemon that doesn't support it hostd closes the connections of the machine, and the event
   `vm.unshared` has a reason: a certificate saved remains valid until its end.
 * The certificate of a temporary machine ends 5 minutes after it. `renew` signs another one for

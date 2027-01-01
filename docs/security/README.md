@@ -22,6 +22,9 @@
 * `RuntimeService.UpdateRevocationList` replaces the certificates revoked by the CA that
   issued that of the client. It requires only the signature of the CA, on a list newer than the
   current one, and it remains after a restart. `pawaanpu-hostd` uses it for its machines.
+  The sessions of the certificates revoked end. The executions end too for the users in a
+  signed extension of the list (`pki.CA.Revoke`), only in the namespaces of the listeners whose
+  `client_ca` contains that CA: who sends the list can't choose the users.
 * `RuntimeService.UpdateCertificate` extends the certificate of the server, with the same key and
   names. As above, only the signature of the CA that issued both the current one and the
   certificate of the client authorizes it.
