@@ -498,9 +498,9 @@ func (vm *Machine) Permit(name string, key crypto.PublicKey, d time.Duration) ([
 }
 
 // Revoke returns the list, as DER, of the certificates of Permit not valid
-// anymore: see RuntimeClient.UpdateRevocationList.
-func (vm *Machine) Revoke(number int64, serials []*big.Int) ([]byte, error) {
-	return vm.ca.Revoke(number, serials)
+// anymore, and of the users removed: see RuntimeClient.UpdateRevocationList.
+func (vm *Machine) Revoke(number int64, serials []*big.Int, users ...string) ([]byte, error) {
+	return vm.ca.Revoke(number, serials, users...)
 }
 
 func (vm *Machine) clientValidity() time.Duration {

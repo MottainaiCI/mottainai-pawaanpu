@@ -15,6 +15,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -158,15 +159,43 @@ func (ca *CA) Renew(old *x509.Certificate, validity time.Duration) ([]byte, erro
 	return x509.CreateCertificate(rand.Reader, t, ca.Cert, old.PublicKey, ca.Key)
 }
 
+// revokedUsers is the extension of a list with the common names of the users removed, as
+// a sequence of strings. The other programs ignore it: it isn't critical.
+var revokedUsers = asn1.ObjectIdentifier{2, 25, 1718237204, 1}
+
 // Revoke creates the list, as DER, of the certificates of the CA that aren't valid
-// anymore. The number must increase at each new list.
-func (ca *CA) Revoke(number int64, serials []*big.Int) ([]byte, error) {
+// anymore. The number must increase at each new list. users, optional, are the common
+// names whose executions must end too.
+func (ca *CA) Revoke(number int64, serials []*big.Int, users ...string) ([]byte, error) {
 	now := time.Now()
 	l := &x509.RevocationList{Number: big.NewInt(number), ThisUpdate: now.Add(-5 * time.Minute), NextUpdate: ca.Cert.NotAfter}
 	for _, s := range serials {
 		l.RevokedCertificateEntries = append(l.RevokedCertificateEntries, x509.RevocationListEntry{SerialNumber: s, RevocationTime: now})
 	}
+	if len(users) > 0 {
+		v, err := asn1.Marshal(users)
+		if err != nil {
+			return nil, err
+		}
+		l.ExtraExtensions = []pkix.Extension{{Id: revokedUsers, Value: v}}
+	}
 	return x509.CreateRevocationList(rand.Reader, l, ca.Cert, ca.Key)
+}
+
+// RevokedUsers returns the names of the users of a list created with Revoke. The
+// signature of the list must be already verified.
+func RevokedUsers(l *x509.RevocationList) ([]string, error) {
+	for _, e := range l.Extensions {
+		if !e.Id.Equal(revokedUsers) {
+			continue
+		}
+		users := []string{}
+		if rest, err := asn1.Unmarshal(e.Value, &users); err != nil || len(rest) > 0 {
+			return nil, errors.New("invalid users of the revocation list")
+		}
+		return users, nil
+	}
+	return nil, nil
 }
 
 // PEM returns the certificate and the key of the CA.

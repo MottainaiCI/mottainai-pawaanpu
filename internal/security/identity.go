@@ -88,6 +88,16 @@ type Policy struct {
 	limits                     map[string]config.IdentityLimits
 }
 
+const certPrefix = "cert:"
+
+// certOwner returns the name of the identity of a certificate not delegated.
+func certOwner(namespace, commonName string) string {
+	if namespace != "" {
+		namespace += "/"
+	}
+	return namespace + certPrefix + commonName
+}
+
 // DelegatedPrefix is the prefix of the identities certified by a gateway.
 const DelegatedPrefix = "delegated:"
 
@@ -171,7 +181,7 @@ func (p *Policy) Authenticate(ctx context.Context) (*Identity, error) {
 			return nil, status.Error(codes.Unauthenticated, "client certificate without common name")
 		}
 		sum := sha256.Sum256(leaf.Raw)
-		id, prefix, key = leaf.Subject.CommonName, "cert:", "cert:"+hex.EncodeToString(sum[:])
+		id, prefix, key = leaf.Subject.CommonName, certPrefix, certPrefix+hex.EncodeToString(sum[:])
 		if delegated = p.isDelegated(info.State.VerifiedChains); delegated {
 			id, prefix = DelegatedPrefix+id, ""
 		} else if strings.HasPrefix(id, DelegatedPrefix) {

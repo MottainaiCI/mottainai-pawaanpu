@@ -121,12 +121,12 @@ func (h *Host) revoke(id string, m *machine, v *vm.Machine, member string) strin
 	h.mu.Unlock()
 	user := identity(member)
 	err := func() error {
-		crl, err := v.Revoke(number, serials)
+		crl, err := v.Revoke(number, serials, user)
 		if err != nil {
 			return err
 		}
 		return h.update(v, func(ctx context.Context, r *pawaanpu.Client) error {
-			ans, err := r.Runtime.UpdateRevocationList(ctx, crl, user)
+			ans, err := r.Runtime.UpdateRevocationList(ctx, crl)
 			if err == nil {
 				h.log.Info("access revoked", "guest", id, "user", user, "certificates", len(serials), "sessions", ans.Sessions, "executions", ans.Executions)
 			}

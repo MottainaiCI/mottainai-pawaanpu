@@ -77,9 +77,9 @@ func (r *RuntimeClient) Metrics(ctx context.Context) (*controlpb.GetMetricsRespo
 }
 
 // UpdateRevocationList replaces the certificates revoked by the CA of the client.
-// crl is signed by the CA. The executions of the users are cancelled.
-func (r *RuntimeClient) UpdateRevocationList(ctx context.Context, crl []byte, users ...string) (*controlpb.UpdateRevocationListResponse, error) {
-	return call(r.c, ctx, r.rpc.UpdateRevocationList, &controlpb.UpdateRevocationListRequest{Crl: crl, Users: users})
+// crl is signed by the CA. The executions of the users that it contains are cancelled.
+func (r *RuntimeClient) UpdateRevocationList(ctx context.Context, crl []byte) (*controlpb.UpdateRevocationListResponse, error) {
+	return call(r.c, ctx, r.rpc.UpdateRevocationList, &controlpb.UpdateRevocationListRequest{Crl: crl})
 }
 
 // UpdateCertificate extends the validity of the certificate of the runtime. It's
