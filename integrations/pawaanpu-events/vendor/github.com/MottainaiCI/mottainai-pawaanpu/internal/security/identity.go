@@ -81,8 +81,8 @@ type Policy struct {
 	def        *permission.Set
 	delegated  *permission.Set
 	identities map[string]*permission.Set
-	isolation  map[string]string // By identity.
-	allowed    map[string][]string
+	isolation  map[string]string   // By identity.
+	allowed    map[string][]string // Only those with their own list.
 	// Limits of the clients, like the permissions.
 	defLimits, delegatedLimits config.IdentityLimits
 	limits                     map[string]config.IdentityLimits
@@ -119,8 +119,8 @@ func NewPolicy(cfg *config.Config, access config.AccessConfig, unixSocket bool, 
 		p.delegatedLimits = cfg.IdentityLimits(access.DelegatedPolicy)
 	}
 	for _, i := range access.Identities {
-		if len(i.IsolationAllowed) > 0 {
-			p.allowed[i.Name] = i.IsolationAllowed
+		if i.IsolationAllowed != nil { // Also an empty list replaces that of the listener.
+			p.allowed[i.Name] = *i.IsolationAllowed
 		}
 		if i.Isolation != "" {
 			p.isolation[i.Name] = i.Isolation
@@ -214,7 +214,7 @@ func (p *Policy) Authenticate(ctx context.Context) (*Identity, error) {
 		profile = v
 	}
 	selectable := p.access.IsolationAllowed
-	if v := p.allowed[id]; v != nil {
+	if v, ok := p.allowed[id]; ok {
 		selectable = v
 	}
 	if s, ok := p.identities[id]; ok {

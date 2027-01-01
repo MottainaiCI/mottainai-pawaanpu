@@ -162,8 +162,9 @@ type IdentityPolicy struct {
 	Name      string `mapstructure:"name" yaml:"name"`
 	Policy    string `mapstructure:"policy" yaml:"policy"`
 	Isolation string `mapstructure:"isolation" yaml:"isolation,omitempty"`
-	// IsolationAllowed replaces, if it's defined, the list of the listener.
-	IsolationAllowed []string `mapstructure:"isolation_allowed" yaml:"isolation_allowed,omitempty"`
+	// IsolationAllowed replaces the list of the listener. Without it, or with null,
+	// the list is that of the listener; an empty one doesn't permit other profiles.
+	IsolationAllowed *[]string `mapstructure:"isolation_allowed" yaml:"isolation_allowed,omitempty"`
 }
 
 type VsockConfig struct {

@@ -130,7 +130,10 @@ func (c *Config) UsedProfiles() (assigned, allowed map[string]bool) {
 	for _, l := range c.AllListeners() {
 		names, list := []string{l.Access.Isolation, l.Access.DelegatedIsolation}, slices.Clone(l.Access.IsolationAllowed)
 		for _, i := range l.Access.Identities {
-			names, list = append(names, i.Isolation), append(list, i.IsolationAllowed...)
+			names = append(names, i.Isolation)
+			if i.IsolationAllowed != nil {
+				list = append(list, *i.IsolationAllowed...)
+			}
 		}
 		for _, n := range names {
 			if n != "" {

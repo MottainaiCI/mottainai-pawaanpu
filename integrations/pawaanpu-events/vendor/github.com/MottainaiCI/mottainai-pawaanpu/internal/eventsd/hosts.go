@@ -149,6 +149,10 @@ func convert(instance string, e *host.Event) (*eventspb.Event, error) {
 		ans.Severity = eventspb.Severity_SEVERITY_ERROR
 	case host.VMDenied, host.VMExpiring, host.GuestLost:
 		ans.Severity = eventspb.Severity_SEVERITY_WARNING
+	case host.VMUnshared:
+		if e.State == host.RevocationPending {
+			ans.Severity = eventspb.Severity_SEVERITY_WARNING
+		}
 	}
 	return ans, nil
 }

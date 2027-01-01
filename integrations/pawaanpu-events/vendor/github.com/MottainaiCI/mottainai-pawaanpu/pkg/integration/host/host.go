@@ -62,10 +62,16 @@ type Guest struct {
 	Owned  bool   `json:"owned,omitempty"` // By who asks.
 	// Members are the other users that can enter, only for them and for the
 	// owner. Shared is true if who asks is one of them.
-	Members   []string   `json:"members,omitempty"`
-	Shared    bool       `json:"shared,omitempty"`
-	CreatedAt *time.Time `json:"created_at,omitempty"`
-	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+	Members []string `json:"members,omitempty"`
+	Shared  bool     `json:"shared,omitempty"`
+	// RevocationPending are the members removed that the machine doesn't know yet:
+	// see RemoveMember. Only for the owner.
+	RevocationPending []string `json:"revocation_pending,omitempty"`
+	// AccessBlocked is true if the host refuses the connections until the end of the
+	// revocations.
+	AccessBlocked bool       `json:"access_blocked,omitempty"`
+	CreatedAt     *time.Time `json:"created_at,omitempty"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
 	// Persistent machines don't expire and restart with the host.
 	Persistent bool   `json:"persistent,omitempty"`
 	Error      string `json:"error,omitempty"`
@@ -315,7 +321,14 @@ func (c *Client) Create(ctx context.Context, r Create) (*Guest, error) {
 func (c *Client) Wait(ctx context.Context, id string) (*Guest, error) {
 	for {
 		g, err := c.Get(ctx, id, 20*time.Second)
+		var e *Error
 		switch {
+		case errors.As(err, &e) && e.Status == http.StatusTooManyRequests: // The machine isn't affected.
+			select {
+			case <-ctx.Done():
+				return nil, err
+			case <-time.After(time.Second):
+			}
 		case err != nil:
 			return nil, err
 		case g.State == Failed:
@@ -338,10 +351,37 @@ func (c *Client) Share(ctx context.Context, id, user string) error {
 	return c.call(ctx, http.MethodPut, "guests/"+url.PathEscape(id)+"/members/"+url.PathEscape(user), nil, nil)
 }
 
-// Unshare removes a user, with its connections and its commands. If the machine can't
-// revoke its certificates the event VMUnshared has a reason.
+// States of a Revocation.
+const (
+	Revoked           = "revoked"
+	RevocationPending = "revocation_pending"
+)
+
+// Revocation is the result of the removal of a member.
+type Revocation struct {
+	ID   string `json:"id"`
+	User string `json:"user"`
+	// State is RevocationPending if the machine didn't confirm it: the user doesn't
+	// receive other certificates, but one saved could be valid until its end. The host
+	// tries again until the end, that is the event VMRevoked. It's empty with the previous
+	// versions of the host.
+	State  string `json:"revocation"`
+	Reason string `json:"reason,omitempty"`
+	// Blocked is true if in the meantime the host refuses all the connections.
+	Blocked bool `json:"access_blocked,omitempty"`
+}
+
+// RemoveMember removes a user, with its connections and its commands. An error is only
+// for a user not removed: see State. For a revocation pending it tries again.
+func (c *Client) RemoveMember(ctx context.Context, id, user string) (*Revocation, error) {
+	r := &Revocation{}
+	return r, c.call(ctx, http.MethodDelete, "guests/"+url.PathEscape(id)+"/members/"+url.PathEscape(user), nil, r)
+}
+
+// Unshare is RemoveMember for who doesn't need the state of the revocation.
 func (c *Client) Unshare(ctx context.Context, id, user string) error {
-	return c.call(ctx, http.MethodDelete, "guests/"+url.PathEscape(id)+"/members/"+url.PathEscape(user), nil, nil)
+	_, err := c.RemoveMember(ctx, id, user)
+	return err
 }
 
 // Destroy removes a machine created from a flavor with its disk.

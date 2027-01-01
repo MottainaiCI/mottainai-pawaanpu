@@ -21,6 +21,7 @@ const (
 	VMRenewed   = "vm.renewed"
 	VMShared    = "vm.shared"
 	VMUnshared  = "vm.unshared"
+	VMRevoked   = "vm.access_revoked" // The end of a revocation pending.
 	VMDraining  = "vm.draining"
 	VMUndrained = "vm.undrained"
 	VMRebooting = "vm.rebooting"
@@ -50,8 +51,9 @@ type Event struct {
 	// Actor is the user that did it, empty if it was the host.
 	Actor  string `json:"actor,omitempty"`
 	Action string `json:"action,omitempty"` // Of vm.denied.
-	Member string `json:"member,omitempty"` // Of vm.shared and vm.unshared.
-	State  string `json:"state,omitempty"`  // Of vm.draining and guest.*.
+	Member string `json:"member,omitempty"` // Of vm.shared, vm.unshared and vm.access_revoked.
+	// State of vm.draining and guest.*. Of vm.unshared it's Revoked or RevocationPending.
+	State  string `json:"state,omitempty"`
 	Reason string `json:"reason,omitempty"`
 }
 

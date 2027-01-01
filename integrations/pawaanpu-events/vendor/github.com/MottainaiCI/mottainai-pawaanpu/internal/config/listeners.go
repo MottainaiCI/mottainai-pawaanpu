@@ -238,7 +238,7 @@ func (c *Config) validateAccess(a *AccessConfig, bad func(string, ...interface{}
 	names, assigned := []string{a.Policy, a.DelegatedPolicy}, []string{a.Isolation, a.DelegatedIsolation}
 	seen := map[string]bool{}
 	for _, i := range a.Identities {
-		if i.Name == "" || i.Policy == "" && i.Isolation == "" && len(i.IsolationAllowed) == 0 || seen[i.Name] {
+		if i.Name == "" || i.Policy == "" && i.Isolation == "" && i.IsolationAllowed == nil || seen[i.Name] {
 			bad(".access.identities: name (unique) and policy or isolation are mandatory")
 		}
 		seen[i.Name] = true
