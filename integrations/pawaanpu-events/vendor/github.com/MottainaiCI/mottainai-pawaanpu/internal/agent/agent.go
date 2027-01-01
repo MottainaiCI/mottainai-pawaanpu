@@ -160,6 +160,13 @@ func (a *Agent) transport(l *config.ListenerConfig) (*transport, error) {
 		return nil, fmt.Errorf("listener %s: %w", l.Name, err)
 	}
 	t.policy.Namespace = l.Namespace
+	if l.TLSProfile != "" {
+		cas, err := pki.LoadCertificates(a.cfg.TLSProfiles[l.TLSProfile].ClientCA)
+		if err != nil {
+			return nil, fmt.Errorf("listener %s: %w", l.Name, err)
+		}
+		a.core.Revocations.Trust(l.Namespace, cas)
+	}
 
 	switch l.Transport {
 	case "vsock":

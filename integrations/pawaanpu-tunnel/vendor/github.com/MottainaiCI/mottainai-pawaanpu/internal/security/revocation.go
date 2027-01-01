@@ -14,8 +14,11 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/pki"
 )
 
 // maxRevocationList is the maximum size of a list, about 50000 certificates.
@@ -40,12 +43,38 @@ type Revocations struct {
 
 	mu    sync.RWMutex
 	lists map[string]*revocationList // By CA.
+	// namespaces where a CA decides who the clients are, by CA.
+	namespaces map[string][]string
+}
+
+// Trust records the CAs that identify the clients of a listener, in its namespace.
+func (r *Revocations) Trust(namespace string, cas []*x509.Certificate) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, ca := range cas {
+		if n := issuerID(ca); !slices.Contains(r.namespaces[n], namespace) {
+			r.namespaces[n] = append(r.namespaces[n], namespace)
+		}
+	}
+}
+
+// owners returns the identities, in all the listeners, of the users of a chain of CAs.
+func (r *Revocations) owners(chain []*x509.Certificate, users []string) map[string]bool {
+	ans := map[string]bool{}
+	for _, ca := range chain {
+		for _, ns := range r.namespaces[issuerID(ca)] {
+			for _, u := range users {
+				ans[certOwner(ns, u)] = true
+			}
+		}
+	}
+	return ans
 }
 
 // NewRevocations loads the lists of a previous execution. They are private of the
 // daemon, and already verified.
 func NewRevocations(dir string) (*Revocations, error) {
-	r := &Revocations{dir: dir, lists: map[string]*revocationList{}}
+	r := &Revocations{dir: dir, lists: map[string]*revocationList{}, namespaces: map[string][]string{}}
 	files, _ := filepath.Glob(filepath.Join(dir, "*.crl"))
 	for _, f := range files {
 		data, err := os.ReadFile(f)
@@ -80,27 +109,33 @@ func issuerID(ca *x509.Certificate) string {
 }
 
 // Update replaces the list of the CA that issued the certificate of a client. It's
-// stored before it's used.
-func (r *Revocations) Update(id *Identity, der []byte) error {
+// stored before it's used. It returns who owns the resources of the users of the list:
+// only names signed by the CA, and only where it identifies the clients.
+func (r *Revocations) Update(id *Identity, der []byte) (removed func(owner string) bool, err error) {
 	if len(id.chain) < 2 || len(der) > maxRevocationList {
-		return ErrRevocationList
+		return nil, ErrRevocationList
 	}
 	l, err := x509.ParseRevocationList(der)
 	ca := id.chain[1]
 	if err != nil || l.Number == nil || l.CheckSignatureFrom(ca) != nil {
-		return ErrRevocationList
+		return nil, ErrRevocationList
+	}
+	users, err := pki.RevokedUsers(l)
+	if err != nil {
+		return nil, ErrRevocationList
 	}
 	name := issuerID(ca)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if old := r.lists[name]; old != nil && l.Number.Cmp(old.number) <= 0 {
-		return ErrOldRevocationList
+		return nil, ErrOldRevocationList
 	}
 	if err := r.store(name, der); err != nil {
-		return err
+		return nil, err
 	}
 	r.lists[name] = newRevocationList(l)
-	return nil
+	owners := r.owners(id.chain[1:], users)
+	return func(owner string) bool { return owners[owner] }, nil
 }
 
 func (r *Revocations) store(name string, der []byte) error {

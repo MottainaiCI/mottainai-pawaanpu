@@ -780,10 +780,9 @@ func (x *GetMetricsResponse) GetGoroutines() uint32 {
 type UpdateRevocationListRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// X.509 CRL, as DER. Its number must be greater than that of the current one.
-	Crl []byte `protobuf:"bytes,1,opt,name=crl,proto3" json:"crl,omitempty"`
-	// Common names removed: their executions are cancelled too, also those that
-	// continue after the end of the session.
-	Users         []string `protobuf:"bytes,2,rep,name=users,proto3" json:"users,omitempty"`
+	// It can contain, in a signed extension, the common names removed: their executions
+	// are cancelled too, also those that continue after the end of the session.
+	Crl           []byte `protobuf:"bytes,1,opt,name=crl,proto3" json:"crl,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -821,13 +820,6 @@ func (*UpdateRevocationListRequest) Descriptor() ([]byte, []int) {
 func (x *UpdateRevocationListRequest) GetCrl() []byte {
 	if x != nil {
 		return x.Crl
-	}
-	return nil
-}
-
-func (x *UpdateRevocationListRequest) GetUsers() []string {
-	if x != nil {
-		return x.Users
 	}
 	return nil
 }
@@ -1212,10 +1204,9 @@ const file_v1_control_runtime_proto_rawDesc = "" +
 	"memoryHeap\x12\x1e\n" +
 	"\n" +
 	"goroutines\x18\r \x01(\rR\n" +
-	"goroutines\"E\n" +
+	"goroutines\"<\n" +
 	"\x1bUpdateRevocationListRequest\x12\x10\n" +
-	"\x03crl\x18\x01 \x01(\fR\x03crl\x12\x14\n" +
-	"\x05users\x18\x02 \x03(\tR\x05users\"Z\n" +
+	"\x03crl\x18\x01 \x01(\fR\x03crlJ\x04\b\x02\x10\x03R\x05users\"Z\n" +
 	"\x1cUpdateRevocationListResponse\x12\x1a\n" +
 	"\bsessions\x18\x01 \x01(\rR\bsessions\x12\x1e\n" +
 	"\n" +

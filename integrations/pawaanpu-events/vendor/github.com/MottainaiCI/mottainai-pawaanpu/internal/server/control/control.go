@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"slices"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/core"
@@ -164,7 +163,8 @@ func (s *runtimeService) Health(ctx context.Context, _ *controlpb.HealthRequest)
 
 func (s *runtimeService) UpdateRevocationList(ctx context.Context, req *controlpb.UpdateRevocationListRequest) (*controlpb.UpdateRevocationListResponse, error) {
 	r := s.core.Revocations
-	switch err := r.Update(auth.From(ctx).Identity, req.Crl); {
+	removed, err := r.Update(auth.From(ctx).Identity, req.Crl)
+	switch {
 	case errors.Is(err, security.ErrRevocationList):
 		return nil, status.Error(codes.PermissionDenied, err.Error())
 	case errors.Is(err, security.ErrOldRevocationList):
@@ -174,13 +174,7 @@ func (s *runtimeService) UpdateRevocationList(ctx context.Context, req *controlp
 	}
 	// From now nobody can enter with them.
 	ans := &controlpb.UpdateRevocationListResponse{Sessions: uint32(s.core.Sessions.EndAll(r.RevokedIdentity))}
-	ans.Executions = s.core.Executions.CancelOwners(func(owner string) bool {
-		if i := strings.LastIndex(owner, "/cert:"); i >= 0 { // Of a namespace.
-			owner = owner[i+1:]
-		}
-		name, ok := strings.CutPrefix(owner, "cert:")
-		return ok && slices.Contains(req.Users, name)
-	}, "access of the user revoked")
+	ans.Executions = s.core.Executions.CancelOwners(removed, "access of the user revoked")
 	return ans, nil
 }
 
