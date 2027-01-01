@@ -305,6 +305,22 @@ func TestArchives(t *testing.T) {
 		i, err := os.Stat(filepath.Join(dir, "new/out/big"))
 		return err == nil && i.Size() == 5<<20
 	})
+	// On existing directories the files are merged.
+	Must(t, os.WriteFile(filepath.Join(dir, "new/out/mine"), []byte("x"), 0600))
+	Must(t, os.Remove(filepath.Join(dir, "new/out/big")))
+	for _, d := range []string{"work:new/out", "work"} {
+		wait(c.ok("archive_fetch", object{"workspace_id": ws, "source": "src", "destination": d})["transfer_id"])
+	}
+	Eventually(t, "merge", func() bool {
+		for _, n := range []string{"new/out/big", "new/out/mine", "big", "project/big"} {
+			if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+				return false
+			}
+		}
+		l, _ := filepath.Glob(filepath.Join(dir, "new", ".pawaanpu-*"))
+		m, _ := filepath.Glob(filepath.Join(dir, ".pawaanpu-*"))
+		return len(l)+len(m) == 0
+	})
 	for _, s := range []string{"work:../x", "work:/etc", "work:etc", "other:x", "/etc", "ro:out"} {
 		c.fails("archive_fetch", object{"workspace_id": ws, "destination": s}, "INVALID_ARGUMENT")
 	}

@@ -194,6 +194,17 @@ func (s *Server) ForUser(u *identity.User) *sdk.Server {
 	srv := sdk.NewServer(&sdk.Implementation{Name: "pawaanpu", Title: "Mottainai Pawaanpu", Version: version.Version},
 		&sdk.ServerOptions{Instructions: text, Logger: s.log, SchemaCache: s.schemas})
 	x := &session{s, u}
+	if !u.Expires.IsZero() {
+		// Here and not in the tools, that could ignore it: nothing started by a
+		// request continues without valid credentials.
+		srv.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+			return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+				ctx, cancel := context.WithDeadline(ctx, u.Expires)
+				defer cancel()
+				return next(ctx, method, req)
+			}
+		})
+	}
 	available := map[string]bool{}
 	for _, t := range tools {
 		if len(s.cfg.Tools) > 0 && !integration.Match(s.cfg.Tools, t.name) {
@@ -214,6 +225,9 @@ func (s *Server) ForUser(u *identity.User) *sdk.Server {
 
 // failure is the error of a tool. The details not expected are only logged.
 func (x *session) failure(name, runtime string, err error) error {
+	if !x.user.Expires.IsZero() && !time.Now().Before(x.user.Expires) {
+		return errors.New("UNAUTHENTICATED: the credentials expired")
+	}
 	e, expected := integration.AsHTTPError(err)
 	if !expected {
 		x.log.Error("operation failed", "operation", name, "runtime", runtime, "user", x.user.Name, "error", err)
@@ -240,11 +254,6 @@ func (x *session) client(ctx context.Context, name, runtime string, p permission
 		return nil, errors.New("RESOURCE_EXHAUSTED: too many requests in progress")
 	}
 	defer x.slots.Release()
-	if !x.user.Expires.IsZero() {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, x.user.Expires)
-		defer cancel()
-	}
 	c, release, err := x.backend.Client(ctx, x.user, runtime, p)
 	if errors.Is(err, registry.ErrNotFound) && hostsAvailable(x.Server) {
 		// I.e. created before a restart of this server.

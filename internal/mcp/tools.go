@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -598,51 +597,17 @@ func filePatch(ctx context.Context, x *session, c *client, in patchInput) (any, 
 
 func transfersAvailable(s *Server) bool { return s.cfg.GatewayURL != "" || len(s.cfg.Local.Roots) > 0 }
 
-// local converts <root>:<path>. Neither the path nor its symlinks can leave the
-// directory.
-func (x *session) local(s string, write bool) (string, error) {
-	name, rel, _ := strings.Cut(s, ":")
-	for _, r := range x.cfg.Local.Roots {
-		if r.Name != name {
-			continue
-		}
-		if write && r.ReadOnly {
-			return "", integration.BadRequest("the directory %s is read-only", name)
-		}
-		rel = root(rel)
-		if !filepath.IsLocal(rel) {
-			return "", integration.BadRequest("invalid path %q", rel)
-		}
-		p := filepath.Join(r.Path, rel)
-		// The existing part must remain under the root.
-		for e := p; ; e = filepath.Dir(e) {
-			real, err := filepath.EvalSymlinks(e)
-			if errors.Is(err, os.ErrNotExist) && e != r.Path {
-				if _, lerr := os.Lstat(e); lerr == nil {
-					return "", integration.BadRequest("invalid path %q", rel) // Broken link.
-				}
-				continue
-			}
-			if err != nil {
-				return "", integration.BadRequest("path %q not accessible", rel)
-			}
-			if real != r.Path && !strings.HasPrefix(real, strings.TrimSuffix(r.Path, "/")+"/") {
-				return "", integration.BadRequest("the path %q is outside of %s", rel, name)
-			}
-			return p, nil
-		}
-	}
-	return "", integration.BadRequest("unknown local directory %q", name)
-}
-
-// start executes a transfer in background and returns when it has an id.
-func (x *session) start(runtime string, p permission.Permission, f func(context.Context, *client, pawaanpu.TransferOption) error) (any, error) {
+// start executes a transfer in background and returns when it has an id. done
+// is called at the end.
+func (x *session) start(runtime string, p permission.Permission, f func(context.Context, *client, pawaanpu.TransferOption) error,
+	done func() error) (any, error) {
 	type result struct {
 		id  string
 		err error
 	}
 	ch := make(chan result, 2)
 	go func() {
+		defer done()
 		c, release, err := x.backend.Client(x.ctx, x.user, runtime, p)
 		if err == nil {
 			defer release()
@@ -681,16 +646,13 @@ func archiveUpload(_ context.Context, x *session, _ *client, in uploadInput) (an
 	if len(x.cfg.Local.Roots) == 0 {
 		return x.request(in.RuntimeID, "upload", in.WorkspaceID, root(in.Destination)), nil
 	}
-	src, err := x.local(in.Source, false)
+	src, err := x.openSource(in.Source)
 	if err != nil {
 		return nil, err
 	}
-	if i, err := os.Stat(src); err != nil || !i.IsDir() {
-		return nil, integration.BadRequest("%q is not a directory", in.Source)
-	}
 	return x.start(in.RuntimeID, permission.ArchiveUpload, func(ctx context.Context, c *client, o pawaanpu.TransferOption) error {
-		return c.Archives.Upload(ctx, in.WorkspaceID, src, root(in.Destination), o)
-	})
+		return uploadDir(ctx, c, in.WorkspaceID, src, root(in.Destination), o)
+	}, src.Close)
 }
 
 type fetchInput struct {
@@ -703,11 +665,11 @@ func archiveFetch(_ context.Context, x *session, _ *client, in fetchInput) (any,
 	if len(x.cfg.Local.Roots) == 0 {
 		return x.request(in.RuntimeID, "fetch", in.WorkspaceID, root(in.Source)), nil
 	}
-	dst, err := x.local(in.Destination, true)
+	dst, err := x.openDestination(in.Destination)
 	if err != nil {
 		return nil, err
 	}
 	return x.start(in.RuntimeID, permission.ArchiveFetch, func(ctx context.Context, c *client, o pawaanpu.TransferOption) error {
-		return c.Archives.Fetch(ctx, in.WorkspaceID, root(in.Source), dst, o)
-	})
+		return fetchDir(ctx, c, in.WorkspaceID, root(in.Source), dst, o)
+	}, dst.Close)
 }
