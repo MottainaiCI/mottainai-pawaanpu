@@ -153,7 +153,7 @@ func Start(cfg Config, log *slog.Logger) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	tlsConfig, err := TLSConfig(cfg.Cert, cfg.Key, cfg.Authentication.ClientCA)
+	tlsConfig, err := TLSConfig(cfg.Cert, cfg.Key, cfg.Authentication.ClientCA, log)
 	if err != nil {
 		return nil, err
 	}
@@ -180,13 +180,14 @@ func Start(cfg Config, log *slog.Logger) (*Server, error) {
 	return s, nil
 }
 
-// TLSConfig of a HTTPS server with optional client certificates.
-func TLSConfig(cert, key, clientCA string) (*tls.Config, error) {
+// TLSConfig of a HTTPS server with optional client certificates. The certificate is read
+// for every connection: it could be renewed without a restart.
+func TLSConfig(cert, key, clientCA string, log *slog.Logger) (*tls.Config, error) {
 	c, err := tls.LoadX509KeyPair(cert, key)
 	if err != nil {
 		return nil, fmt.Errorf("certificate of the server: %w", err)
 	}
-	t := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{c}, NextProtos: []string{"h2", "http/1.1"}}
+	t := &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: readCertificate(cert, key, &c, log), NextProtos: []string{"h2", "http/1.1"}}
 	if clientCA != "" {
 		if t.ClientCAs, err = pki.LoadPool(clientCA); err != nil {
 			return nil, fmt.Errorf("CA of the clients: %w", err)
@@ -194,6 +195,29 @@ func TLSConfig(cert, key, clientCA string) (*tls.Config, error) {
 		t.ClientAuth = tls.VerifyClientCertIfGiven
 	}
 	return t, nil
+}
+
+// readCertificate returns the certificate of the files. While they aren't valid, i.e. between
+// the copies of the key and of the certificate, the last good one remains in use.
+func readCertificate(cert, key string, last *tls.Certificate, log *slog.Logger) func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	mu, failed := sync.Mutex{}, false
+	return func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		c, err := tls.LoadX509KeyPair(cert, key)
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			if !failed { // Not for every connection.
+				log.Warn("the certificate can't be read, the previous one remains in use", "file", cert, "error", err)
+			}
+			failed = true
+			return last, nil
+		}
+		if failed {
+			log.Info("the certificate is valid again", "file", cert)
+		}
+		last, failed = &c, false
+		return last, nil
+	}
 }
 
 // Address returns the address of the listener.

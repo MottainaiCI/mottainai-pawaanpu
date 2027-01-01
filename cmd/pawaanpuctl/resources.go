@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/MottainaiCI/mottainai-pawaanpu/internal/duration"
 	pawaanpu "github.com/MottainaiCI/mottainai-pawaanpu/pkg/client"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/pki"
 	controlpb "github.com/MottainaiCI/mottainai-pawaanpu/pkg/protocol/v1/control"
@@ -396,14 +398,44 @@ func (o *options) transferCommands() []*cobra.Command {
 	return []*cobra.Command{upload, fetch, list}
 }
 
+// renewCertificate replaces a certificate that ends within before, always if it's zero.
+func renewCertificate(out io.Writer, ca *pki.CA, file string, validity, before time.Duration) error {
+	l, err := pki.LoadCertificates(file)
+	if err != nil {
+		return err
+	}
+	old := l[0]
+	end := func(c *x509.Certificate) string { return c.NotAfter.UTC().Format(time.DateOnly) }
+	if before != 0 && time.Until(old.NotAfter) > before {
+		fmt.Fprintf(out, "%s: not renewed, it expires on %s\n", file, end(old))
+		return nil
+	}
+	der, err := ca.Renew(old, validity)
+	if err != nil {
+		return err
+	}
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		return err
+	}
+	if validity == 0 && !old.NotAfter.Before(ca.Cert.NotAfter) {
+		return fmt.Errorf("it already lasts until the end of the CA, %s: create another CA", end(ca.Cert))
+	}
+	if err := pki.ReplaceCertificate(file, c); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "%s: renewed, it expires on %s\n", file, end(c))
+	return nil
+}
+
 // newPkiCommand creates the certificates without external tools.
 func newPkiCommand() *cobra.Command {
 	var dir string
-	var validity time.Duration
+	validity, before := duration.Duration(365*24*time.Hour), duration.Duration(0)
 	path := func(name string) string { return filepath.Join(dir, name) }
 	cmd := &cobra.Command{Use: "pki", Short: "Create the certificates of the runtimes and of the clients"}
 	cmd.PersistentFlags().StringVarP(&dir, "dir", "d", ".", "directory of the certificates")
-	cmd.PersistentFlags().DurationVar(&validity, "validity", 365*24*time.Hour, "duration of the certificate")
+	cmd.PersistentFlags().Var(&validity, "validity", "duration of the certificate, i.e. 90d; renew keeps that of the old one")
 	issue := func(file, name string, hosts []string, server bool) error {
 		if name == "" || strings.ContainsAny(file, "/\x00") || strings.HasPrefix(file, ".") {
 			return fmt.Errorf("invalid name %q", name)
@@ -412,7 +444,7 @@ func newPkiCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		cert, key, err := ca.Issue(name, hosts, server, validity)
+		cert, key, err := ca.Issue(name, hosts, server, time.Duration(validity))
 		if err != nil {
 			return err
 		}
@@ -422,9 +454,9 @@ func newPkiCommand() *cobra.Command {
 		Use: "ca", Short: "Create ca.crt and ca.key", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !cmd.Flags().Changed("validity") {
-				validity = 10 * 365 * 24 * time.Hour
+				validity = duration.Duration(10 * 365 * 24 * time.Hour)
 			}
-			ca, err := pki.NewCA("Mottainai Pawaanpu CA", validity)
+			ca, err := pki.NewCA("Mottainai Pawaanpu CA", time.Duration(validity))
 			if err != nil {
 				return err
 			}
@@ -448,6 +480,31 @@ func newPkiCommand() *cobra.Command {
 		Use: "client <name>", Short: "Create the certificate of a client: the name is its identity", Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error { return issue(args[0], args[0], nil, false) },
 	}
-	cmd.AddCommand(ca, server, client)
+	renew := &cobra.Command{
+		Use: "renew <file name>...", Short: "Extend certificates of this CA, with the same key and names", Args: cobra.MinimumNArgs(1),
+		Long: "Extend certificates of this CA. Only <file name>.crt changes: the key, the names and the\n" +
+			"addresses remain the same. The key isn't needed.",
+		Example: "  pawaanpuctl pki -d pki renew server alice --before 30d",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ca, err := pki.LoadCA(path("ca.crt"), path("ca.key"))
+			if err != nil {
+				return err
+			}
+			d := time.Duration(0)
+			if cmd.Flags().Changed("validity") {
+				if d = time.Duration(validity); d <= 0 {
+					return errors.New("the validity must be positive")
+				}
+			}
+			for _, name := range args {
+				if err := renewCertificate(cmd.OutOrStdout(), ca, path(name+".crt"), d, time.Duration(before)); err != nil {
+					return fmt.Errorf("%s: %w", name, err)
+				}
+			}
+			return nil
+		},
+	}
+	renew.Flags().Var(&before, "before", "only if the certificate ends within this time, i.e. 30d (default always)")
+	cmd.AddCommand(ca, server, client, renew)
 	return cmd
 }

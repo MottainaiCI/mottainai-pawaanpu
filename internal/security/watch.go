@@ -26,7 +26,7 @@ const (
 
 // WatchCertificate reports, until the end of ctx, that the certificate of a listener is
 // near its expiration or expired: immediately, then once a day. It verifies what the
-// clients receive, that isn't the file if the service must be restarted to read it.
+// clients receive.
 func WatchCertificate(ctx context.Context, file string, c *tls.Config, warn func(message string)) {
 	go func() {
 		t := time.NewTicker(watchInterval)
@@ -52,20 +52,9 @@ func WatchCertificate(ctx context.Context, file string, c *tls.Config, warn func
 // CertificateWarning returns the message about the certificate of a listener, empty if
 // there is nothing to do.
 func CertificateWarning(file string, c *tls.Config, now time.Time) string {
-	cert, todo := &tls.Certificate{}, "replace it"
-	if c.GetCertificate != nil { // Read at every connection.
-		var err error
-		if cert, err = c.GetCertificate(&tls.ClientHelloInfo{}); err != nil {
-			return fmt.Sprintf("the certificate %s can't be used, the new connections fail: %s", file, err)
-		}
-	} else {
-		if len(c.Certificates) > 0 {
-			cert = &c.Certificates[0]
-		}
-		todo = "replace it and restart the service"
-	}
-	if len(cert.Certificate) == 0 {
-		return ""
+	cert, err := c.GetCertificate(&tls.ClientHelloInfo{}) // Read at every connection.
+	if err != nil {
+		return fmt.Sprintf("the certificate %s can't be used, the new connections fail: %s", file, err)
 	}
 	leaf, err := x509.ParseCertificate(cert.Certificate[0])
 	if err != nil {
@@ -73,11 +62,11 @@ func CertificateWarning(file string, c *tls.Config, now time.Time) string {
 	}
 	date := leaf.NotAfter.UTC().Format(time.DateOnly)
 	if !now.Before(leaf.NotAfter) {
-		return fmt.Sprintf("the certificate %s expired on %s, the clients refuse it: %s", file, date, todo)
+		return fmt.Sprintf("the certificate %s expired on %s, the clients refuse it: replace it", file, date)
 	}
 	validity := leaf.NotAfter.Sub(leaf.NotBefore)
 	if validity < minValidity || leaf.NotAfter.Sub(now) >= min(warnExpiration, validity/3) {
 		return ""
 	}
-	return fmt.Sprintf("the certificate %s expires on %s: %s", file, date, todo)
+	return fmt.Sprintf("the certificate %s expires on %s: replace it", file, date)
 }

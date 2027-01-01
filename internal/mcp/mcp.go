@@ -350,7 +350,7 @@ func RunHTTP(ctx context.Context, file string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	t, err := gateway.TLSConfig(cfg.HTTP.Cert, cfg.HTTP.Key, cfg.HTTP.Authentication.ClientCA)
+	t, err := gateway.TLSConfig(cfg.HTTP.Cert, cfg.HTTP.Key, cfg.HTTP.Authentication.ClientCA, log)
 	if err != nil {
 		return err
 	}

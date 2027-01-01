@@ -86,6 +86,12 @@ func TestCommands(t *testing.T) {
 		t.Error("CA overwritten")
 	}
 
+	// The daemon and the client use the renewed certificates, with the keys of before.
+	if out := e.ok("pki", "-d", "pki", "renew", "server", "--before", "30d"); !strings.Contains(out, "not renewed") {
+		t.Errorf("renewed too early: %s", out)
+	}
+	e.ok("pki", "-d", "pki", "renew", "server", "alice")
+
 	p := freePorts(t)
 	conf := filepath.Join(dir, "config.yml")
 	Must(t, os.WriteFile(conf, []byte(fmt.Sprintf(`
