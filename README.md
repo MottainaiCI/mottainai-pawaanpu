@@ -130,6 +130,7 @@ vsock and TCP require the certificates of the runtime and of the clients:
     pawaanpuctl pki -d pki ca
     pawaanpuctl pki -d pki server server build1.example.org 192.0.2.10
     pawaanpuctl pki -d pki client alice
+    pawaanpuctl pki -d pki renew server alice --before 30d   # Later, with the same keys.
 
 Copy `ca.crt`, `server.crt` and `server.key` to `/etc/mottainai-pawaanpu/tls`
 on the machine of the runtime. `ca.key` must remain private: who owns it can
