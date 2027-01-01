@@ -58,6 +58,9 @@ type Agent struct {
 	failed  chan error
 	metrics *telemetry.Server
 	tracing *telemetry.Tracing
+	// Of the listeners and of the metrics, by file.
+	certificates map[string]*tls.Config
+	stopWatch    context.CancelFunc
 }
 
 // NewLogger creates the logger of the daemon.
@@ -80,7 +83,7 @@ func NewLogger(cfg *config.LoggingConfig, out io.Writer) *logrus.Logger {
 func New(ctx context.Context, cfg *config.Config, out io.Writer) (*Agent, error) {
 	rl := logs.NewRuntime(runtimeLogLines)
 	log := NewLogger(&cfg.Logging, io.MultiWriter(out, rl))
-	a := &Agent{cfg: cfg, log: log, failed: make(chan error, 1)}
+	a := &Agent{cfg: cfg, log: log, failed: make(chan error, 1), certificates: map[string]*tls.Config{}}
 	c, err := core.New(ctx, cfg, log, rl)
 	if err != nil {
 		return nil, err
@@ -124,6 +127,7 @@ func (a *Agent) tls(name string, access config.AccessConfig) (credentials.Transp
 	if err != nil {
 		return nil, nil, fmt.Errorf("tls_profiles.%s: %w", name, err)
 	}
+	a.certificates[p.Cert] = c
 	policy, err := security.NewPolicy(a.cfg, access, false, delegation)
 	if err != nil {
 		return nil, nil, err
@@ -263,6 +267,7 @@ func (a *Agent) startMetrics() (err error) {
 		if c, err = pki.ServerTLS(p.Cert, p.Key, p.ClientCA); err != nil {
 			return fmt.Errorf("tls_profiles.%s: %w", m.TLSProfile, err)
 		}
+		a.certificates[p.Cert] = c
 	}
 	// The metrics are optional: their failure doesn't stop the runtime.
 	a.metrics, err = a.core.Metrics.Serve(m.Address, c, func(err error) { a.log.Errorf("metrics server failed: %s", err) })
@@ -303,6 +308,11 @@ func (a *Agent) Start() error {
 	}
 	a.log.WithFields(logrus.Fields{"version": version.Version, "instance": a.core.InstanceID}).Info("runtime started")
 	a.core.PublishRuntime(events.Event{Type: "runtime.started"})
+	ctx, cancel := context.WithCancel(context.Background())
+	a.stopWatch = cancel
+	for file, c := range a.certificates {
+		security.WatchCertificate(ctx, file, c, func(m string) { a.log.Warn(m) })
+	}
 	return nil
 }
 
@@ -312,6 +322,9 @@ func (a *Agent) Failed() <-chan error { return a.failed }
 // Stop terminates the executions, the sessions and the listeners.
 func (a *Agent) Stop() error {
 	a.log.Info("runtime stopping")
+	if a.stopWatch != nil {
+		a.stopWatch()
+	}
 	a.core.Stopping.Store(true)
 	a.core.PublishRuntime(events.Event{Type: "runtime.shutdown"})
 	ctx, cancel := context.WithTimeout(context.Background(), a.cfg.Agent.ShutdownTimeout)
