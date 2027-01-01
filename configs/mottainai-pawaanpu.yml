@@ -187,9 +187,32 @@ execution:
     isolation_uid_count: 65536
     # Max workspaces with a rootfs. Each one has other 65536 users.
     isolation_rootfs_max: 1024
+# Max resources of every client, so that one can't use those of the others. They
+# are in addition to the limits of the whole daemon (sessions.max_sessions,
+# execution.max_concurrent, planes.data.max_concurrent_transfers and
+# secrets.max_secrets). Without them, or with 0, there is no limit for a client.
+# An identity shared by many jobs, i.e. of a CI, counts as one client: define
+# higher limits in its policy (policies.<name>.limits). The administrators of the
+# whole daemon don't have these limits.
+# limits:
+#     per_identity:
+#         max_sessions: 16      # That of a client interrupted remains until its end.
+#         max_executions: 8     # Running.
+#         max_transfers: 2      # Prepared or in progress.
+#         max_workspaces: 10
+#         max_secrets: 32       # Active.
+#     per_connection:
+#         handshake_timeout: 10s   # Default 20s.
+#         idle_timeout: 5m         # Without requests, default 0: disabled.
+# Workspaces of all the clients, default 0: unlimited.
+# workspaces:
+#     max_workspaces: 200
 secrets:
     backend: tmpfs
     default_ttl: 30m0s
+    # A longer duration is refused, default 0: unlimited. The Mottainai agent asks for
+    # a little more than the timeout of its task, 24h without a timeout.
+    # max_ttl: 1h
     max_size: 1MiB
     max_secrets: 256
     cleanup_on_exit: true
@@ -208,6 +231,7 @@ tracing:
 #     build:
 #       allow: [workspace.*, execution.*, archive.*, filesystem.*]
 #       deny: [execution.attach]
+#       limits: {max_workspaces: 50, max_executions: 16}   # Instead of limits.per_identity.
 policies: {}
 # Isolation of the workspaces: files, processes, user, network and limits. The
 # profile is selected by access.isolation, access.delegated_isolation or
