@@ -10,7 +10,7 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/creack/pty v1.1.24
-	github.com/geaaru/tar-formers v0.13.1
+	github.com/geaaru/tar-formers v0.14.0
 	github.com/go-jose/go-jose/v4 v4.1.8
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/klauspost/compress v1.20.5
