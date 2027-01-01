@@ -388,7 +388,9 @@ isolation_proxy:
 ```
 
 The clients can select only the profiles of `isolation_allowed`:
-`pawaanpuctl workspace create --isolation debian-arm64`.
+`pawaanpuctl workspace create --isolation debian-arm64`. A client of `access.identities` can
+have its own list, that replaces that of the listener: without the option it's that of the
+listener, with `isolation_allowed: []` the client can use only its profile.
 
 ### Change the profiles without a restart
 
