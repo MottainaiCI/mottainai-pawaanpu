@@ -514,8 +514,11 @@ func (h *Host) StartManage() (addr string, stop func(), err error) {
 	s := &http.Server{Handler: h.manageHandler(), TLSConfig: c, ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout: time.Minute, MaxHeaderBytes: 16 * 1024, ErrorLog: slog.NewLogLogger(h.log.Handler(), slog.LevelDebug)}
 	go s.ServeTLS(l, "", "")
+	watch, stopWatch := context.WithCancel(context.Background())
+	security.WatchCertificate(watch, m.Cert, c, func(m string) { h.log.Warn(m) })
 	h.log.Info("management started", "address", l.Addr().String(), "actions", append([]string{}, h.cfg.Hooks.available()...), "flavors", append([]string{}, slices.Sorted(maps.Keys(h.cfg.Flavors))...))
 	return l.Addr().String(), func() {
+		stopWatch()
 		h.endPolls()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()

@@ -28,6 +28,7 @@ import (
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/integration"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/permission"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/resources"
+	"github.com/MottainaiCI/mottainai-pawaanpu/internal/security"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/version"
 	pawaanpu "github.com/MottainaiCI/mottainai-pawaanpu/pkg/client"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/integration/identity"
@@ -360,6 +361,7 @@ func RunHTTP(ctx context.Context, file string, log *slog.Logger) error {
 	srv := &http.Server{Handler: h, TLSConfig: t, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: time.Minute,
 		IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug)}
 	log.Info("MCP server started", "address", l.Addr().String())
+	security.WatchCertificate(ctx, cfg.HTTP.Cert, t, func(m string) { log.Warn(m) })
 	defer context.AfterFunc(ctx, func() {
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

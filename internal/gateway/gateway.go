@@ -29,6 +29,7 @@ import (
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/integration"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/permission"
 	"github.com/MottainaiCI/mottainai-pawaanpu/internal/resources"
+	"github.com/MottainaiCI/mottainai-pawaanpu/internal/security"
 	pawaanpu "github.com/MottainaiCI/mottainai-pawaanpu/pkg/client"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/integration/identity"
 	"github.com/MottainaiCI/mottainai-pawaanpu/pkg/pki"
@@ -175,6 +176,7 @@ func Start(cfg Config, log *slog.Logger) (*Server, error) {
 	s.http = &http.Server{Handler: s.mux(), TLSConfig: tlsConfig, ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10, ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug)}
 	go s.http.ServeTLS(s.listener, "", "")
+	security.WatchCertificate(s.ctx, cfg.Cert, tlsConfig, func(m string) { log.Warn(m) })
 	return s, nil
 }
 

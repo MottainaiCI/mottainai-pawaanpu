@@ -25,6 +25,9 @@
 * `RuntimeService.UpdateCertificate` extends the certificate of the server, with the same key and
   names. As above, only the signature of the CA that issued both the current one and the
   certificate of the client authorizes it.
+* The services warn on their log when the certificate of a listener is near its end: from 30
+  days before, or in the last third if it's shorter. They verify the certificate in use, so the
+  gateway and the MCP server, that read it only at the start, warn until they are restarted.
 * A daemon that isn't root executes the commands with its own user: they can read its keys. It
   writes a warning. Use it only for one client.
 * An empty `allowed` admits every certificate of the client CA. With a gateway, use
