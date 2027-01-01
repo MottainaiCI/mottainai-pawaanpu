@@ -1,0 +1,14 @@
+# The same build as a task of Mottainai CI, without pawaanpuctl.
+name: Macaroni Phoenix ISO with GRUB
+project_id: macaroni/iso
+type: pawaanpu
+remote: iso1
+queue: iso
+source: https://github.com/macaroni-os/mark-devkit.git
+branch: master
+directory: contrib/iso
+timeout: 14400
+script:
+  - mark-devkit metro run --specfile metro.yaml --job phoenix-grub
+  - mkdir -p "$MOTTAINAI_ARTEFACT_PATH"
+  - mv output/*.iso output/*.sha256 "$MOTTAINAI_ARTEFACT_PATH/"

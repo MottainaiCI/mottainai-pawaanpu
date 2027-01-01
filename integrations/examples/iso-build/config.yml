@@ -1,0 +1,14 @@
+# Node for the builds of the ISO: a machine dedicated to this work, because the
+# commands are root. Metro uses chroot and mounts, not available in a profile.
+agent:
+  name: iso1
+transports:
+  vsock:
+    enabled: false
+  tcp:
+    enabled: true
+    access:
+      allowed: [alice, mottainai-agent]
+execution:
+  user: root
+  allow_root: true
